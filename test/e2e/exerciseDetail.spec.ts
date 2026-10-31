@@ -107,3 +107,31 @@ test('the workout settings labels bind to their inputs in the built app', async 
   await expect(page.getByLabel('Rest (seconds)', { exact: true })).toHaveAttribute('data-test', 'setting-rest-seconds')
   await expect(page.getByRole('group', { name: 'Plates' })).toBeVisible()
 })
+
+test('search lists a variation group by name for its owner only', async ({ page, goto, browser }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  const reference = (await apiFetch<Reference>(page, 'GET', '/api/workouts/reference')).json
+  const core = reference.categories.find((c) => c.key === 'core')!
+  const member = (
+    await apiFetch<ExerciseDetail>(page, 'POST', '/api/workouts/exercises', {
+      name: uniquePrefix('Captain '),
+      categoryId: core.id,
+      trackingType: 'reps'
+    })
+  ).json
+  const groupName = uniquePrefix('Groupsearch')
+  await apiFetch(page, 'POST', '/api/workouts/variations', { name: groupName, exerciseIds: [member.id] })
+  const url = `/api/workouts/exercises?q=${groupName}`
+  expect((await apiFetch<Exercise[]>(page, 'GET', url)).json.map((e) => e.id)).toEqual([member.id])
+
+  const other = await browser.newContext()
+  try {
+    const stranger = await other.newPage()
+    await stranger.goto(page.url())
+    await registerViaApi(stranger, makeUser())
+    expect((await apiFetch<Exercise[]>(stranger, 'GET', url)).json).toEqual([])
+  } finally {
+    await other.close()
+  }
+})

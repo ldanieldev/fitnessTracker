@@ -8,13 +8,13 @@ import type {
   ExercisePrefRow,
   ExerciseRow
 } from '~~/shared/types/workout'
-import { exercisePrefs, exercises, exerciseVariationMembers } from '~~/server/db/schema'
+import { exercisePrefs, exercises, exerciseVariationGroups, exerciseVariationMembers } from '~~/server/db/schema'
 import { db, type DbClient } from '~~/server/utils/db'
 import { listCategoriesForUser, loadCategoriesByIds } from '~~/server/utils/workouts/categories'
 import { loadCatalogue, queryExerciseRows } from '~~/server/utils/workouts/catalogue'
 import { getExerciseSearchProvider, markExerciseSearchUnhealthy } from '~~/server/utils/workouts/searchProvider'
 import { resolveAndFilter, resolveExerciseRow } from '~~/shared/utils/exerciseList'
-import { matchesTerms } from '~~/shared/utils/exerciseSearch'
+import { matchesExercise } from '~~/shared/utils/exerciseSearch'
 
 function ownedBy(userId: number) {
   return and(isNull(exercises.deletedAt), eq(exercises.createdByUserId, userId))
@@ -44,20 +44,31 @@ export async function loadPrefs(userId: number): Promise<Map<number, ExercisePre
   return new Map(rows.map((r) => [r.exerciseId, r]))
 }
 
+async function loadVariationGroupNames(userId: number): Promise<Map<number, string>> {
+  const rows = await db
+    .select({ exerciseId: exerciseVariationMembers.exerciseId, name: exerciseVariationGroups.name })
+    .from(exerciseVariationMembers)
+    .innerJoin(exerciseVariationGroups, eq(exerciseVariationGroups.id, exerciseVariationMembers.groupId))
+    .where(eq(exerciseVariationMembers.userId, userId))
+  return new Map(rows.map((r) => [r.exerciseId, r.name]))
+}
+
 export async function listExercisesForUser(userId: number, filters: ExerciseListFilters = {}): Promise<Exercise[]> {
-  const [catalogue, own, prefs] = await Promise.all([
+  const q = filters.q?.trim() ?? ''
+  const [catalogue, own, prefs, groupNames] = await Promise.all([
     loadCatalogue(),
     queryExerciseRows(ownedBy(userId)),
-    loadPrefs(userId)
+    loadPrefs(userId),
+    q ? loadVariationGroupNames(userId) : new Map<number, string>()
   ])
   const categories = await listCategoriesForUser(userId, { includeHidden: true, catalogue })
   const rows = [...catalogue.exercises, ...own]
   const categoriesById = new Map(categories.map((c) => [c.id, c]))
-  const matched = resolveAndFilter(rows, prefs, categoriesById, filters)
+  const matched = resolveAndFilter(rows, prefs, categoriesById, filters, groupNames)
 
-  const q = filters.q?.trim() ?? ''
   // A name match that the filters removed is a real empty result, not a typo to rescue.
-  const rescue = matched.length === 0 && q !== '' && !rows.some((row) => matchesTerms(row.name, q))
+  const anyNameMatch = rows.some((row) => matchesExercise(row.name, groupNames.get(row.id), q))
+  const rescue = matched.length === 0 && q !== '' && !anyNameMatch
   const found = rescue ? await rescueSearch(userId, q, { rows, prefs, categoriesById, filters }) : matched
   return filters.limit === undefined ? found : found.slice(0, filters.limit)
 }

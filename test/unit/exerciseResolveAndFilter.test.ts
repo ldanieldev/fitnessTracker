@@ -110,3 +110,47 @@ describe('resolveAndFilter plate sizes', () => {
     expect(plain[0]!.plateSizes).toBeNull()
   })
 })
+
+describe('resolveAndFilter variation group search', () => {
+  const categoriesById = new Map([[catalogueCategory.id, catalogueCategory]])
+  const named = (id: number, name: string): ExerciseRow => ({ ...row, id, name })
+  const search = (q: string, rows: ExerciseRow[], groups: [number, string][], hidden: number[] = []) =>
+    resolveAndFilter(
+      rows,
+      new Map(hidden.map((id) => [id, pref({ hiddenAt: new Date('2026-01-01') })])),
+      categoriesById,
+      { q },
+      new Map(groups)
+    ).map((e) => e.name)
+
+  it('finds a member whose own name lacks the group name', () => {
+    const rows = [named(1, 'Knee/Hip Raise On Parallel Bars'), named(2, 'Barbell Squat')]
+    expect(search('leg raise', rows, [[1, 'Leg Raise']])).toEqual(['Knee/Hip Raise On Parallel Bars'])
+  })
+
+  it('matches terms split between the exercise name and its group', () => {
+    const rows = [named(1, 'Dumbbell Row'), named(2, 'Barbell Row')]
+    const groups: [number, string][] = [
+      [1, 'Back Work'],
+      [2, 'Back Work']
+    ]
+    expect(search('dumbbell back', rows, groups)).toEqual(['Dumbbell Row'])
+  })
+
+  it('ranks group members with exercises that start with the query', () => {
+    const rows = [named(1, 'Alternating Leg Raise'), named(2, 'Knee/Hip Raise On Parallel Bars')]
+    expect(search('leg raise', rows, [[2, 'Leg Raise']])).toEqual([
+      'Knee/Hip Raise On Parallel Bars',
+      'Alternating Leg Raise'
+    ])
+  })
+
+  it('still applies the other filters to a group match', () => {
+    const rows = [named(1, 'Pullups'), named(2, 'Chin-Up')]
+    const groups: [number, string][] = [
+      [1, 'Pull-Up'],
+      [2, 'Pull-Up']
+    ]
+    expect(search('pull-up', rows, groups, [1])).toEqual(['Chin-Up'])
+  })
+})

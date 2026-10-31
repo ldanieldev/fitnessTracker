@@ -7,6 +7,10 @@ export function matchesTerms(name: string, query: string): boolean {
   return terms(query).every((term) => lowerName.includes(term))
 }
 
+export function matchesExercise(name: string, groupName: string | undefined, query: string): boolean {
+  return matchesTerms(groupName ? `${name} ${groupName}` : name, query)
+}
+
 export function rankExercise(name: string, query: string, favorite: boolean): number {
   const [term] = terms(query)
   const lowerName = name.toLowerCase()

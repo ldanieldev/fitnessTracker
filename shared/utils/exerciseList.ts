@@ -6,7 +6,7 @@ import type {
   ExercisePrefRow
 } from '../types/workout'
 import { resolveExercise } from './exerciseResolve'
-import { matchesTerms, rankExercise } from './exerciseSearch'
+import { matchesExercise, rankExercise } from './exerciseSearch'
 
 function resolveCategoryFor(
   row: CatalogueExerciseRow,
@@ -36,12 +36,13 @@ export function resolveAndFilter(
   rows: CatalogueExerciseRow[],
   prefs: Map<number, ExercisePrefRow>,
   categoriesById: Map<number, ExerciseCategory>,
-  filters: ExerciseListFilters
+  filters: ExerciseListFilters,
+  groupNames: Map<number, string> = new Map()
 ): Exercise[] {
   const resolved = rows.map((row) => resolveExerciseRow(row, prefs.get(row.id) ?? null, categoriesById))
 
   const filtered = resolved.filter((ex) => {
-    if (filters.q && !matchesTerms(ex.name, filters.q)) return false
+    if (filters.q && !matchesExercise(ex.name, groupNames.get(ex.id), filters.q)) return false
     if (filters.categoryId !== undefined && ex.category.id !== filters.categoryId) return false
     if (filters.muscles?.length) {
       const hasMuscle = filters.muscles.some((m) => ex.primaryMuscles.includes(m) || ex.secondaryMuscles.includes(m))
@@ -55,8 +56,13 @@ export function resolveAndFilter(
   })
 
   const q = filters.q ?? ''
+  const rankOf = (exercise: Exercise) => {
+    const rank = rankExercise(exercise.name, q, exercise.favorite)
+    const groupName = groupNames.get(exercise.id)
+    return groupName ? Math.min(rank, rankExercise(groupName, q, exercise.favorite)) : rank
+  }
   return filtered
-    .map((exercise) => ({ exercise, rank: rankExercise(exercise.name, q, exercise.favorite) }))
+    .map((exercise) => ({ exercise, rank: rankOf(exercise) }))
     .sort((a, b) => a.rank - b.rank || a.exercise.name.localeCompare(b.exercise.name))
     .map(({ exercise }) => exercise)
 }
