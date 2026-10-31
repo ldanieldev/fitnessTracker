@@ -35,7 +35,9 @@ const poller = useJobPoll<RestoreJob>()
 let previewRun = 0
 
 const running = computed(() => status.value === 'queued' || status.value === 'running')
-const canSubmit = computed(() => typed.value === CONFIRM_WORD && !running.value && !lost.value)
+const canSubmit = computed(
+  () => typed.value === CONFIRM_WORD && !running.value && status.value !== 'done' && !lost.value
+)
 const exportedOn = computed(() =>
   summary.value
     ? new Date(summary.value.exportedAt).toLocaleDateString('en-US', { dateStyle: 'medium' })
@@ -129,6 +131,7 @@ async function submit() {
   if (!parsed.value || !canSubmit.value) return
   status.value = 'queued'
   error.value = null
+  nothingChanged.value = false
   try {
     const { jobId } = await apiFetch<{ jobId: number }>('/api/settings/restore', { method: 'POST', body: parsed.value })
     poll(jobId)
@@ -224,7 +227,7 @@ async function submit() {
           label="Choose another file"
           variant="ghost"
           color="neutral"
-          :disabled="running"
+          :disabled="running || lost"
           data-test="restore-reset"
           @click="reset"
         />

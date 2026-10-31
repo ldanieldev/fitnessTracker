@@ -3,8 +3,20 @@ import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-uti
 import { createError, readBody } from 'h3'
 import SettingsAccountRestore from '../../app/components/settings/SettingsAccountRestore.vue'
 
-const { toastAdd, reload } = vi.hoisted(() => ({ toastAdd: vi.fn(), reload: vi.fn() }))
+const { toastAdd, reload, pollOverride } = vi.hoisted(() => ({
+  toastAdd: vi.fn(),
+  reload: vi.fn(),
+  pollOverride: { current: null as null | ((handlers: { onGiveUp: (e: unknown, running: boolean) => void }) => void) }
+}))
 mockNuxtImport('useToast', () => () => ({ add: toastAdd }))
+mockNuxtImport('useJobPoll', (original) => () => {
+  const real = original() as { start: (...a: unknown[]) => void; stop: () => void }
+  return {
+    stop: real.stop,
+    start: (url: string, handlers: never) =>
+      pollOverride.current ? pollOverride.current(handlers) : real.start(url, handlers)
+  }
+})
 mockNuxtImport('reloadNuxtApp', () => reload)
 
 const summary = {
@@ -33,6 +45,7 @@ async function pickValid(wrapper: Awaited<ReturnType<typeof mountSuspended>>) {
 afterEach(() => {
   toastAdd.mockReset()
   reload.mockReset()
+  pollOverride.current = null
 })
 
 describe('SettingsAccountRestore', () => {
@@ -181,6 +194,71 @@ describe('SettingsAccountRestore', () => {
     await wrapper.find('input[data-test="restore-confirm"]').setValue('RESTORE')
     await wrapper.find('[data-test="restore-submit"]').trigger('click')
     await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: 4000 })
+    wrapper.unmount()
+  })
+
+  it('does not claim nothing changed when a retry loses the job to a definite poll error', async () => {
+    let jobs = 0
+    registerEndpoint('/api/settings/restore/preview', { method: 'POST', handler: () => summary })
+    registerEndpoint('/api/settings/restore', { method: 'POST', handler: () => ({ jobId: ++jobs + 10 }) })
+    registerEndpoint('/api/settings/restore/11', () => ({
+      id: 11,
+      status: 'failed',
+      result: null,
+      error: 'Row 3 is broken',
+      warning: null
+    }))
+    registerEndpoint('/api/settings/restore/12', () => {
+      throw createError({ statusCode: 404, statusMessage: 'Not found' })
+    })
+    const wrapper = await mountSuspended(SettingsAccountRestore)
+    await pickValid(wrapper)
+    await wrapper.find('input[data-test="restore-confirm"]').setValue('RESTORE')
+    await wrapper.find('[data-test="restore-submit"]').trigger('click')
+    await vi.waitFor(
+      () => expect(wrapper.find('[data-test="restore-error"]').text()).toContain('Nothing was changed.'),
+      { timeout: 4000 }
+    )
+    await wrapper.find('[data-test="restore-submit"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('[data-test="restore-error"]').text()).not.toContain('Row 3'), {
+      timeout: 4000
+    })
+    expect(wrapper.find('[data-test="restore-error"]').text()).not.toContain('Nothing was changed.')
+    wrapper.unmount()
+  })
+
+  it('keeps Restore disabled once the job is done', async () => {
+    registerEndpoint('/api/settings/restore/preview', { method: 'POST', handler: () => summary })
+    registerEndpoint('/api/settings/restore', { method: 'POST', handler: () => ({ jobId: 6 }) })
+    registerEndpoint('/api/settings/restore/6', () => ({
+      id: 6,
+      status: 'done',
+      result: {},
+      error: null,
+      warning: null
+    }))
+    const wrapper = await mountSuspended(SettingsAccountRestore)
+    await pickValid(wrapper)
+    await wrapper.find('input[data-test="restore-confirm"]').setValue('RESTORE')
+    await wrapper.find('[data-test="restore-submit"]').trigger('click')
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: 4000 })
+    expect(wrapper.find('[data-test="restore-submit"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('when the poll may still be running, warns, keeps submit and Choose another file disabled', async () => {
+    registerEndpoint('/api/settings/restore/preview', { method: 'POST', handler: () => summary })
+    registerEndpoint('/api/settings/restore', { method: 'POST', handler: () => ({ jobId: 9 }) })
+    pollOverride.current = (handlers) => handlers.onGiveUp(new Error('network'), true)
+    const wrapper = await mountSuspended(SettingsAccountRestore)
+    await pickValid(wrapper)
+    await wrapper.find('input[data-test="restore-confirm"]').setValue('RESTORE')
+    await wrapper.find('[data-test="restore-submit"]').trigger('click')
+    await vi.waitFor(() => expect(wrapper.find('[data-test="restore-lost"]').exists()).toBe(true))
+    expect(wrapper.find('[data-test="restore-lost"]').text()).toContain('It may still be running.')
+    expect(wrapper.text()).not.toContain('Nothing was changed.')
+    expect(wrapper.find('[data-test="restore-submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-test="restore-reset"]').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 })
