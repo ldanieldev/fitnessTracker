@@ -1,19 +1,20 @@
-import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { sql } from 'drizzle-orm'
 import { expect, test } from '@nuxt/test-utils/playwright'
 import { withAdminDb } from './adminDb'
-import { apiFetch, makeUser, registerViaApi, tokenFetch, uniquePrefix } from './helpers'
+import { apiFetch, makeUser, registerViaApi, tokenFetch, uniquePrefix, type TestUser } from './helpers'
+import {
+  FITNOTES_CSV,
+  forksOutsideFile,
+  MYMACROS_FILE,
+  normalize,
+  seedAccount,
+  seedMyMacrosImport,
+  seedRivalSingletons,
+  type AccountExport,
+  type Row
+} from './restoreSeed'
 import { RESTORE_MAX_BYTES } from '../../shared/utils/restoreLimits'
-
-interface AccountExport {
-  format: string
-  version: number
-  exportedAt: string
-  range?: unknown
-  tables: Record<string, Array<Record<string, unknown>>>
-  reference: Record<string, Array<Record<string, unknown>>>
-}
 
 interface RestoreJob {
   id: number
@@ -313,11 +314,6 @@ async function insertRestore(userId: number, status: string, age: ReturnType<typ
 }
 
 const IMPORT_REFUSED = 'A restore is running; try this import again when it finishes'
-const FITNOTES_CSV = readFileSync(new URL('../fixtures/fitnotes/sample.csv', import.meta.url), 'utf8')
-const MYMACROS_FILE = {
-  name: '2026-09-04.txt',
-  text: readFileSync(new URL('../fixtures/mymacros/2026-09-04.txt', import.meta.url), 'utf8')
-}
 
 for (const status of ['queued', 'running']) {
   test(`a FitNotes job is refused while a restore is ${status}, and a stale restore does not block`, async ({
@@ -392,4 +388,313 @@ test('a body at the 50 MB cap reaches the handler and one byte more gets a 413',
 
   expect(await post(RESTORE_MAX_BYTES)).toEqual({ status: 200, sent: RESTORE_MAX_BYTES })
   expect(await post(RESTORE_MAX_BYTES + 1)).toEqual({ status: 413, sent: RESTORE_MAX_BYTES + 1 })
+})
+
+async function signInAgain(page: Page, user: TestUser = makeUser()) {
+  await apiFetch(page, 'DELETE', '/api/_auth/session')
+  await registerViaApi(page, user)
+  return (await apiFetch<{ user: { id: number } }>(page, 'GET', '/api/_auth/session')).json.user.id
+}
+
+async function restore(page: Page, file: unknown) {
+  const queued = await queue(page, file)
+  expect(queued.status).toBe(201)
+  const run = await runJob(page, queued.json.jobId)
+  expect(run.status, JSON.stringify(run.json)).toBe(200)
+  const done = await job(page, queued.json.jobId)
+  expect(done.json).toMatchObject({ status: 'done', error: null, warning: null })
+  return done.json
+}
+
+function withoutExportedAt({ exportedAt: _exportedAt, ...file }: AccountExport) {
+  return file
+}
+
+function rowCount(file: AccountExport) {
+  const skipped = ['users', 'auth_providers']
+  const owned = Object.entries(file.tables).filter(([name]) => !skipped.includes(name))
+  const shared = ['foods', 'food_servings', 'food_nutrients'].map((name) => file.reference[name]!.length)
+  return [...owned.map(([, rows]) => rows.length), ...shared].reduce((sum, count) => sum + count, 0)
+}
+
+async function records(page: Page, exerciseId: number) {
+  const res = await apiFetch<{ highlights: Row[]; repMax: Row[] }>(
+    page,
+    'GET',
+    `/api/workouts/exercises/${exerciseId}/records`
+  )
+  expect(res.status).toBe(200)
+  const withoutSession = ({ sessionId, ...rest }: Row) => ({ ...rest, hasSession: sessionId !== null })
+  const { highlights, repMax } = res.json
+  return { ...res.json, highlights: highlights.map(withoutSession), repMax: repMax.map(withoutSession) }
+}
+
+function exerciseIdNamed(file: AccountExport, name: string) {
+  return file.tables.exercises!.find((row) => row.name === name)!.id as number
+}
+
+test.describe('restored data', () => {
+  test.setTimeout(180_000)
+
+  test('round trip: a second account ends up holding exactly what the first exported', async ({ page, goto }) => {
+    await signIn(page, goto)
+    const seeded = await seedAccount(page)
+    const source = await exportFile(page)
+
+    const empty = Object.entries(source.tables).filter(([, rows]) => !rows.length)
+    expect(empty.map(([name]) => name)).toEqual([])
+    expect(source.reference.foods!.map((food) => food.id)).toContain(seeded.snapshotOnlyFood)
+    expect(source.reference.foods!.some((food) => typeof food.barcode === 'string')).toBe(true)
+    expect(source.reference.foods!.map((food) => food.id)).not.toContain(seeded.forkOnlyFood)
+    expect(forksOutsideFile(source)).toEqual([seeded.forkOnlyFood])
+    const snapshot = source.tables.diary_entries!.find((row) => row.entryType === 'recipe')!.ingredientSnapshot as Row[]
+    expect(snapshot.map((item) => item.foodId)).toContain(seeded.snapshotOnlyFood)
+    expect(source.tables.foods!.filter((food) => food.forkedFromFoodId !== null)).toHaveLength(3)
+    expect(source.tables.foods!.some((food) => food.deletedAt !== null)).toBe(true)
+    expect(source.tables.exercises!.some((row) => row.deletedAt !== null)).toBe(true)
+    expect(source.tables.routines!.filter((row) => row.nextDayId !== null)).toHaveLength(2)
+    expect(source.tables.routines!.filter((row) => row.active)).toHaveLength(1)
+    expect(source.tables.user_program_enrollments!.filter((row) => row.status === 'active')).toHaveLength(1)
+    expect(source.tables.user_program_enrollments![0]!.currentPhaseId).not.toBeNull()
+    const open = source.tables.workout_sessions!.filter((row) => row.endedAt === null)
+    expect(open).toHaveLength(1)
+    expect(open[0]).toMatchObject({ routineDayId: expect.any(Number), enrollmentId: expect.any(Number) })
+
+    const bId = await signInAgain(page)
+    await seedRivalSingletons(page)
+    const done = await restore(page, source)
+    expect(done.result).toEqual({
+      rows: rowCount(source),
+      exercisesCreated: 0,
+      foodsCreated: source.reference.foods!.length,
+      snapshotItemsDropped: 0
+    })
+
+    const restored = await exportFile(page)
+    expect(restored.reference.foods).toEqual([])
+    expect(restored.reference.food_servings).toEqual([])
+    expect(restored.reference.food_nutrients).toEqual([])
+    for (const rows of Object.values(restored.tables)) {
+      for (const row of rows) {
+        for (const owner of ['userId', 'createdByUserId']) {
+          if (owner in row) expect(row[owner]).toBe(bId)
+        }
+      }
+    }
+    expect(restored.tables.diary_entries!.every((row) => row.importKey === null)).toBe(true)
+    expect(normalize(restored)).toEqual(normalize(source))
+
+    const ownIds = new Set(restored.tables.foods!.map((food) => food.id))
+    const restoredSnapshot = restored.tables.diary_entries!.find((row) => row.entryType === 'recipe')!
+    for (const item of restoredSnapshot.ingredientSnapshot as Row[]) expect(ownIds.has(item.foodId)).toBe(true)
+
+    const active = await apiFetch<{ id: number } | null>(page, 'GET', '/api/workouts/sessions/active')
+    expect(active.json?.id).toBe(restored.tables.workout_sessions!.find((row) => row.endedAt === null)!.id)
+  })
+
+  test('the same file restores into two accounts on one database, and the source stays intact', async ({
+    page,
+    goto
+  }) => {
+    const owner = makeUser()
+    await goto('/', { waitUntil: 'hydration' })
+    await registerViaApi(page, owner)
+    await seedAccount(page)
+    await seedMyMacrosImport(page)
+    const source = await exportFile(page)
+    expect(source.tables.diary_entries!.some((row) => row.importKey !== null)).toBe(true)
+    expect(source.tables.workout_sessions!.some((row) => row.importKey !== null)).toBe(true)
+
+    await signInAgain(page)
+    await restore(page, source)
+    const first = await exportFile(page)
+    await signInAgain(page)
+    await restore(page, source)
+    const second = await exportFile(page)
+    expect(normalize(first)).toEqual(normalize(source))
+    expect(normalize(second)).toEqual(normalize(source))
+
+    await apiFetch(page, 'DELETE', '/api/_auth/session')
+    await apiFetch(page, 'POST', '/api/auth/login', { email: owner.email, password: owner.password })
+    expect(withoutExportedAt(await exportFile(page))).toEqual(withoutExportedAt(source))
+  })
+
+  test('restoring an account over itself gives the same data on new ids', async ({ page, goto }) => {
+    await signIn(page, goto)
+    await seedAccount(page)
+    const source = await exportFile(page)
+    await restore(page, source)
+    const restored = await exportFile(page)
+    expect(normalize(restored)).toEqual(normalize(source))
+    expect(restored.tables.foods!.some((food) => source.tables.foods!.some((old) => old.id === food.id))).toBe(false)
+  })
+
+  test('a third account is untouched by a restore, and by the wipe that comes first', async ({ page, goto }) => {
+    await signIn(page, goto)
+    await seedAccount(page)
+    const source = await exportFile(page)
+
+    const third = makeUser()
+    await signInAgain(page, third)
+    await seedAccount(page)
+    const before = await exportFile(page)
+
+    await signInAgain(page)
+    await seedRivalSingletons(page)
+    await restore(page, source)
+
+    await apiFetch(page, 'DELETE', '/api/_auth/session')
+    await apiFetch(page, 'POST', '/api/auth/login', { email: third.email, password: third.password })
+    expect(withoutExportedAt(await exportFile(page))).toEqual(withoutExportedAt(before))
+  })
+
+  test('a file that fails in its last table leaves the account exactly as it was', async ({ page, goto }) => {
+    await signIn(page, goto)
+    await seedAccount(page)
+    const source = await exportFile(page)
+    const lastSet = source.tables.workout_sets!.length - 1
+    source.tables.workout_sets![lastSet]!.entryId = 999999
+    source.tables.users![0]!.name = 'Should Not Land'
+
+    await signInAgain(page)
+    await seedRivalSingletons(page)
+    const before = await exportFile(page)
+    const session = await apiFetch(page, 'GET', '/api/_auth/session')
+
+    const queued = await queue(page, source)
+    expect((await runJob(page, queued.json.jobId)).ok).toBe(false)
+    expect((await job(page, queued.json.jobId)).json).toMatchObject({
+      status: 'failed',
+      error: 'workout_sets.entryId points at a workout_entries row not in this file',
+      result: null
+    })
+
+    expect(withoutExportedAt(await exportFile(page))).toEqual(withoutExportedAt(before))
+    expect((await apiFetch(page, 'GET', '/api/_auth/session')).json).toEqual(session.json)
+  })
+
+  test('sign-in, role and tokens stay with the account, whatever the file says', async ({ page, goto, playwright }) => {
+    await signIn(page, goto)
+    await seedAccount(page)
+    const source = await exportFile(page)
+    Object.assign(source.tables.users![0]!, {
+      email: 'file-owner@example.com',
+      isAdmin: true,
+      isActive: false,
+      avatarUrl: 'https://example.com/file.png',
+      sessionEpoch: 9
+    })
+
+    const user = makeUser()
+    const bId = await signInAgain(page, user)
+    const created = await apiFetch<{ token: string }>(page, 'POST', '/api/tokens', { name: uniquePrefix('tok') })
+    const before = (await exportFile(page)).tables
+    await restore(page, source)
+
+    const after = (await exportFile(page)).tables
+    expect(after.users![0]).toMatchObject({
+      id: bId,
+      email: user.email,
+      isAdmin: false,
+      isActive: true,
+      avatarUrl: before.users![0]!.avatarUrl,
+      createdAt: before.users![0]!.createdAt
+    })
+    expect(after.auth_providers).toEqual(before.auth_providers)
+
+    const ctx = await playwright.request.newContext()
+    try {
+      const base = new URL(page.url()).origin
+      const viaToken = await tokenFetch<AccountExport>(ctx, base, created.json.token, 'GET', '/api/export')
+      expect(viaToken.status).toBe(200)
+      expect(viaToken.json.tables.users![0]!.id).toBe(bId)
+    } finally {
+      await ctx.dispose()
+    }
+
+    await apiFetch(page, 'DELETE', '/api/_auth/session')
+    expect((await apiFetch(page, 'POST', '/api/auth/login', user)).status).toBe(200)
+    const session = await apiFetch<{ user: { id: number; email: string } }>(page, 'GET', '/api/_auth/session')
+    expect(session.json.user).toMatchObject({ id: bId, email: user.email })
+  })
+
+  test('the first status read after done puts the file\'s settings in the session', async ({ page, goto }) => {
+    await signIn(page, goto)
+    await seedAccount(page)
+    const source = await exportFile(page)
+    expect(source.tables.users![0]!.plateSizes).toEqual(['25', '10', '2.5'])
+
+    await signInAgain(page)
+    const queued = await queue(page, source)
+    await runJob(page, queued.json.jobId)
+    type SessionUser = { user: { plateSizes: unknown; oneRepMaxRepCap: number } }
+    const stale = await apiFetch<SessionUser>(page, 'GET', '/api/_auth/session')
+    expect(stale.json.user.plateSizes).not.toEqual([25, 10, 2.5])
+
+    expect((await job(page, queued.json.jobId)).json.status).toBe('done')
+    const fresh = await apiFetch<SessionUser>(page, 'GET', '/api/_auth/session')
+    expect(fresh.json.user.plateSizes).toEqual([25, 10, 2.5])
+    expect(fresh.json.user.oneRepMaxRepCap).toBe(8)
+  })
+
+  test('records come back the same, for own and catalogue exercises', async ({ page, goto }) => {
+    await signIn(page, goto)
+    const seeded = await seedAccount(page)
+    const source = await exportFile(page)
+    const own = await records(page, seeded.curlId)
+    const catalogue = await records(page, seeded.squatId)
+    expect(own.highlights.some((row) => row.value !== null)).toBe(true)
+    expect(catalogue.highlights.some((row) => row.value !== null)).toBe(true)
+
+    await signInAgain(page)
+    await restore(page, source)
+    const restored = await exportFile(page)
+    expect(await records(page, exerciseIdNamed(restored, 'Own Curl'))).toEqual(own)
+    expect(await records(page, seeded.squatId)).toEqual(catalogue)
+  })
+
+  test('a snapshot item with no food is dropped and counted, and the rest of the entry stays', async ({
+    page,
+    goto
+  }) => {
+    await signIn(page, goto)
+    await seedAccount(page)
+    const source = await exportFile(page)
+    const entry = source.tables.diary_entries!.find((row) => row.entryType === 'recipe')!
+    const items = entry.ingredientSnapshot as Row[]
+    const kept = items.length
+    items.push({ ...items[0]!, foodId: 99999999 })
+
+    await signInAgain(page)
+    const done = await restore(page, source)
+    expect(done.result).toMatchObject({ snapshotItemsDropped: 1 })
+    const restored = await exportFile(page)
+    const after = restored.tables.diary_entries!.find((row) => row.entryType === 'recipe')!
+    expect(after.ingredientSnapshot).toHaveLength(kept)
+  })
+
+  test('a catalogue exercise this database lacks comes back as the user\'s own, with its history', async ({
+    page,
+    goto
+  }) => {
+    await signIn(page, goto)
+    const seeded = await seedAccount(page)
+    const source = await exportFile(page)
+    const squat = source.reference.exercises!.find((row) => row.id === seeded.squatId)!
+    squat.externalId = uniquePrefix('gone-')
+
+    await signInAgain(page)
+    const done = await restore(page, source)
+    expect(done.result).toMatchObject({ exercisesCreated: 1 })
+
+    const restored = await exportFile(page)
+    const own = restored.tables.exercises!.find((row) => row.name === 'Barbell Squat')!
+    expect(own.externalId).toBeNull()
+    expect(restored.reference.exercises!.map((row) => row.id)).not.toContain(seeded.squatId)
+    const logged = restored.tables.workout_entries!.filter((row) => row.exerciseId === own.id)
+    const sourceLogged = source.tables.workout_entries!.filter((row) => row.exerciseId === seeded.squatId)
+    expect(logged).toHaveLength(sourceLogged.length)
+    expect(restored.tables.exercise_muscles!.some((row) => row.exerciseId === own.id)).toBe(true)
+    expect(restored.tables.exercise_equipment!.some((row) => row.exerciseId === own.id)).toBe(true)
+  })
 })
