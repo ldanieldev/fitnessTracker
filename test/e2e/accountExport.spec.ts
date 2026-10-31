@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { expect, test } from '@nuxt/test-utils/playwright'
-import { apiFetch, makeUser, registerViaApi, uniquePrefix } from './helpers'
+import { apiFetch, makeUser, registerViaApi, seedCatalogFood, uniquePrefix } from './helpers'
 import { todayDate } from '../../shared/utils/nutritionSummary'
 import type { WorkoutSession } from '../../shared/types/workout'
 
@@ -54,7 +54,7 @@ test('account export: every table of the userâ€™s data, nothing of anyone elseâ€
   const res = await apiFetch<AccountExport>(page, 'GET', '/api/export')
   expect(res.status).toBe(200)
   const data = res.json
-  expect(data).toMatchObject({ format: 'my-fitness-journal-export', version: 1 })
+  expect(data).toMatchObject({ format: 'my-fitness-journal-export', version: 2 })
   expect(Object.keys(data.excluded).sort()).toEqual([
     'access_tokens',
     'google_health_connections',
@@ -105,6 +105,49 @@ test('account export: every table of the userâ€™s data, nothing of anyone elseâ€
   expect((await apiFetch(page, 'GET', '/api/export?today=2026-13-01')).status).toBe(400)
   await apiFetch(page, 'DELETE', '/api/_auth/session')
   expect((await apiFetch(page, 'GET', '/api/export')).status).toBe(401)
+})
+
+test('account export: shared foods and exercises are carried in full for a restore', async ({ page, goto }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  const food = await seedCatalogFood(page, {
+    name: `${uniquePrefix('Rf')} Oats`,
+    servings: [
+      { kind: 'weight', label: 'g', quantity: 100, basisGrams: 100, nutrients: { protein: 13 } },
+      { kind: 'named', label: 'cup', quantity: 1, basisGrams: 80 }
+    ]
+  })
+  const containers = await apiFetch<Array<{ id: number }>>(page, 'GET', '/api/nutrition/meal-containers')
+  await apiFetch(page, 'POST', '/api/nutrition/diary/2026-10-04/entries', [
+    { entryType: 'food', foodId: food.id, containerId: containers.json[0]!.id, quantity: 100, unitLabel: 'g' }
+  ])
+  const queued = await apiFetch<{ jobId: number }>(page, 'POST', '/api/workouts/import/fitnotes', { csv: SAMPLE })
+  await apiFetch(page, 'POST', '/api/workouts/_test/run-fitnotes-import', { jobId: queued.json.jobId })
+
+  const { json: data } = await apiFetch<AccountExport>(page, 'GET', '/api/export')
+  expect(data.version).toBe(2)
+  const exportedFood = data.reference.foods!.find((f) => f.id === food.id)!
+  expect(exportedFood).toHaveProperty('externalId')
+  const servings = data.reference.food_servings!.filter((s) => s.foodId === food.id)
+  expect(servings.length).toBe(2)
+  for (const serving of servings) {
+    expect(serving).toEqual(
+      expect.objectContaining({
+        hasOwnNutrition: expect.any(Boolean),
+        origin: expect.any(String),
+        basisGrams: expect.anything()
+      })
+    )
+  }
+  const nutrients = data.reference.food_nutrients!.filter((n) => servings.some((s) => s.id === n.foodServingId))
+  expect(nutrients.length).toBeGreaterThan(0)
+
+  const squat = data.reference.exercises!.find((e) => e.name === 'Barbell Squat')!
+  expect(squat.externalId).toEqual(expect.any(String))
+  expect(squat).toHaveProperty('instructions')
+  expect(squat).toHaveProperty('images')
+  expect(data.reference.exercise_muscles!.some((m) => m.exerciseId === squat.id)).toBe(true)
+  expect(data.reference.exercise_equipment!.some((m) => m.exerciseId === squat.id)).toBe(true)
 })
 
 test('account export: the Data settings page downloads a dated JSON file', async ({ page, goto }) => {

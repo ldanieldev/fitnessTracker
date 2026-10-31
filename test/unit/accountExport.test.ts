@@ -20,3 +20,16 @@ describe('account export coverage', () => {
     expect(covered).toEqual(inSchema)
   })
 })
+
+describe('collectSnapshotFoodIds', () => {
+  it('returns the distinct food ids of every ingredient snapshot, tolerating null', async () => {
+    const { collectSnapshotFoodIds } = await import('../../server/utils/export/account')
+    expect(
+      collectSnapshotFoodIds([
+        { ingredientSnapshot: [{ foodId: 4 }, { foodId: 9 }] },
+        { ingredientSnapshot: null },
+        { ingredientSnapshot: [{ foodId: 4 }] }
+      ])
+    ).toEqual([4, 9])
+  })
+})

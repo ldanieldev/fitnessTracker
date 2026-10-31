@@ -59,7 +59,7 @@ import type { ExportRange } from '~~/server/utils/export/range'
 import { publicUserColumns } from '~~/server/utils/userColumns'
 
 export const EXPORT_FORMAT = 'my-fitness-journal-export'
-export const EXPORT_VERSION = 1
+export const EXPORT_VERSION = 2
 
 type Rows = Record<string, unknown>[]
 
@@ -204,6 +204,14 @@ function ids(rows: Rows, key: string): number[] {
   return [...new Set(rows.map((r) => r[key]).filter((v): v is number => typeof v === 'number'))]
 }
 
+export function collectSnapshotFoodIds(rows: Rows): number[] {
+  const found = rows.flatMap((r) => {
+    const snapshot = Array.isArray(r.ingredientSnapshot) ? (r.ingredientSnapshot as Array<{ foodId?: unknown }>) : []
+    return snapshot.map((i) => i.foodId)
+  })
+  return [...new Set(found.filter((v): v is number => typeof v === 'number'))]
+}
+
 async function referenceRows(tables: Record<string, Rows>) {
   const exerciseIds = [
     ...new Set([
@@ -217,6 +225,7 @@ async function referenceRows(tables: Record<string, Rows>) {
   const foodIds = [
     ...new Set([
       ...ids(tables.diary_entries!, 'foodId'),
+      ...collectSnapshotFoodIds(tables.diary_entries!),
       ...ids(tables.recipe_ingredients!, 'foodId'),
       ...ids(tables.saved_meal_items!, 'foodId'),
       ...ids(tables.food_favorites!, 'foodId'),
@@ -231,30 +240,24 @@ async function referenceRows(tables: Record<string, Rows>) {
           categoryId: exercises.categoryId,
           trackingType: exercises.trackingType,
           loadStyle: exercises.loadStyle,
-          barWeight: exercises.barWeight
+          barWeight: exercises.barWeight,
+          externalId: exercises.externalId,
+          difficulty: exercises.difficulty,
+          instructions: exercises.instructions,
+          images: exercises.images
         })
         .from(exercises)
         .where(and(inArray(exercises.id, exerciseIds), isNull(exercises.createdByUserId)))
     : []
   const sharedFoods = foodIds.length
     ? await db
-        .select({
-          id: foods.id,
-          name: foods.name,
-          brand: foods.brand,
-          sourceId: foods.sourceId
-        })
+        .select()
         .from(foods)
         .where(and(inArray(foods.id, foodIds), isNull(foods.createdByUserId)))
     : []
   const sharedFoodServings = sharedFoods.length
     ? await db
-        .select({
-          id: foodServings.id,
-          foodId: foodServings.foodId,
-          label: foodServings.label,
-          kind: foodServings.kind
-        })
+        .select()
         .from(foodServings)
         .where(
           inArray(
@@ -263,12 +266,23 @@ async function referenceRows(tables: Record<string, Rows>) {
           )
         )
     : []
+  const sharedExerciseIds = sharedExercises.map((e) => e.id)
+  const sharedServingIds = sharedFoodServings.map((s) => s.id)
   return {
     measurement_types: await db.select().from(measurementTypes).where(isNull(measurementTypes.userId)),
     exercise_categories: await db.select().from(exerciseCategories).where(isNull(exerciseCategories.userId)),
     exercises: sharedExercises,
     foods: sharedFoods,
     food_servings: sharedFoodServings,
+    food_nutrients: sharedServingIds.length
+      ? await db.select().from(foodNutrients).where(inArray(foodNutrients.foodServingId, sharedServingIds))
+      : [],
+    exercise_muscles: sharedExerciseIds.length
+      ? await db.select().from(exerciseMuscles).where(inArray(exerciseMuscles.exerciseId, sharedExerciseIds))
+      : [],
+    exercise_equipment: sharedExerciseIds.length
+      ? await db.select().from(exerciseEquipment).where(inArray(exerciseEquipment.exerciseId, sharedExerciseIds))
+      : [],
     food_sources: await db.select().from(foodSources),
     nutrients: await db.select().from(nutrients),
     muscles: await db.select().from(muscles),
