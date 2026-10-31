@@ -100,6 +100,10 @@ test('phone: paging, search, filter, settings, photos, custom exercise, variatio
   await page.locator('[data-test="variation-name"]').fill(`${name}Group`)
   await page.locator('[data-test="variation-save"]').click()
   await expect(page.locator('[data-test="variation-list"]')).toContainText(`${name}Group`)
+  await page.locator('[data-test="variation-delete"]').click()
+  await page.locator('[data-test="variation-delete-confirm"]').click()
+  await expect(page.locator('[data-test="variation-list"]')).toContainText('No variations linked yet')
+  await expect(page.locator('[data-test="variation-delete"]')).toHaveCount(0)
 
   await goto('/workouts/exercises', { waitUntil: 'hydration' })
   await page.locator('[data-test="exercise-search"]').fill(name)

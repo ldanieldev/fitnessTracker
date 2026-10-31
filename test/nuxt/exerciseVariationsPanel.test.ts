@@ -45,10 +45,23 @@ registerEndpoint('/api/workouts/variations', {
     ]
   }
 })
+let unlinked: unknown = null
 registerEndpoint('/api/workouts/variations/5', {
   method: 'PATCH',
+  handler: async (event) => {
+    const body = await readBody(event)
+    if (body.removeExerciseIds?.includes(22)) throw createError({ statusCode: 500, statusMessage: 'Unlink broke' })
+    if (body.addExerciseIds) throw createError({ statusCode: 409, statusMessage: 'Group is full' })
+    unlinked = body
+    return { id: 5, name: 'Bench family', exerciseIds: [22] }
+  }
+})
+let deletes = 0
+registerEndpoint('/api/workouts/variations/5', {
+  method: 'DELETE',
   handler: () => {
-    throw createError({ statusCode: 409, statusMessage: 'Group is full' })
+    deletes++
+    return { ok: true }
   }
 })
 let posted: unknown = null
@@ -138,6 +151,77 @@ describe('ExerciseVariationsPanel', () => {
     })
     await flushPromises()
     expect(groupReads).toBe(readsBefore)
+    wrapper.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('unlinks the exercise from its group', async () => {
+    unlinked = null
+    const wrapper = await mountSuspended(ExerciseVariationsPanel, {
+      attachTo: document.body,
+      props: { exercise: detail(21, 'Bench Press', [{ id: 22, name: 'Incline Bench' }]) }
+    })
+    await flushPromises()
+    const readsBefore = groupReads
+    await wrapper.find('[data-test="variation-unlink"]').trigger('click')
+    await vi.waitFor(() => expect(unlinked).toEqual({ removeExerciseIds: [21] }))
+    await vi.waitFor(() => expect(groupReads).toBeGreaterThan(readsBefore))
+    wrapper.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('toasts a failed unlink', async () => {
+    toastAdd.mockReset()
+    const wrapper = await mountSuspended(ExerciseVariationsPanel, {
+      attachTo: document.body,
+      props: { exercise: detail(22, 'Incline Bench', [{ id: 21, name: 'Bench Press' }]) }
+    })
+    await flushPromises()
+    await wrapper.find('[data-test="variation-unlink"]').trigger('click')
+    await vi.waitFor(() => expect(toastAdd).toHaveBeenCalledTimes(1))
+    expect(toastAdd.mock.calls[0]![0]).toMatchObject({ title: 'Couldn\'t unlink variation', color: 'error' })
+    wrapper.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('offers only group deletion to a sole member, so unlinking can never strand an empty group', async () => {
+    const wrapper = await mountSuspended(ExerciseVariationsPanel, {
+      attachTo: document.body,
+      props: { exercise: detail(30, 'Barbell Row', []) }
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="variation-list"]').text()).toContain('Rows')
+    expect(wrapper.find('[data-test="variation-unlink"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="variation-delete"]').exists()).toBe(true)
+    wrapper.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('hides group actions for an unlinked exercise', async () => {
+    const wrapper = await mountSuspended(ExerciseVariationsPanel, {
+      attachTo: document.body,
+      props: { exercise: detail(40, 'Back Squat', []) }
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="variation-unlink"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="variation-delete"]').exists()).toBe(false)
+    wrapper.unmount()
+    document.body.innerHTML = ''
+  })
+
+  it('deletes the group only after confirming', async () => {
+    deletes = 0
+    const wrapper = await mountSuspended(ExerciseVariationsPanel, {
+      attachTo: document.body,
+      props: { exercise: detail(21, 'Bench Press', [{ id: 22, name: 'Incline Bench' }]) }
+    })
+    await flushPromises()
+    await wrapper.find('[data-test="variation-delete"]').trigger('click')
+    await flushPromises()
+    expect(deletes).toBe(0)
+    await vi.waitFor(() => expect(document.querySelector('[data-test="variation-delete-confirm"]')).not.toBeNull())
+    await find('[data-test="variation-delete-confirm"]').trigger('click')
+    await vi.waitFor(() => expect(deletes).toBe(1))
     wrapper.unmount()
     document.body.innerHTML = ''
   })
