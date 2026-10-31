@@ -113,17 +113,7 @@ async function disconnect() {
     </template>
 
     <template v-else>
-      <UAlert
-        v-if="conn.status === 'reconnect_required'"
-        color="warning"
-        variant="subtle"
-        title="Google Health needs to be reconnected"
-        description="Access was revoked or expired. Syncing is paused until you reconnect."
-      >
-        <template #actions>
-          <UButton label="Reconnect" href="/api/integrations/google-health/connect" external size="sm" />
-        </template>
-      </UAlert>
+      <SettingsGoogleHealthReconnect v-if="conn.status === 'reconnect_required'" />
 
       <div class="text-sm">
         <p class="text-muted">Connected as</p>

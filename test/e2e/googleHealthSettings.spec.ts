@@ -57,6 +57,28 @@ test('reconnect needed: a warning and a Reconnect link', async ({ page, goto }) 
   await expect(card.getByRole('link', { name: 'Reconnect' })).toBeVisible()
 })
 
+test('reconnect needed: the dashboard and every page navbar say so until it is fixed', async ({ page, goto }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  await expect(page.locator('[data-test="google-health-reconnect"]')).toHaveCount(0)
+  await expect(page.locator('[data-test="navbar-google-health"]')).toHaveCount(0)
+
+  await apiFetch(page, 'POST', '/api/integrations/_test/seed-google-health', { status: 'reconnect_required' })
+  await goto('/', { waitUntil: 'hydration' })
+  await expect(page.locator('[data-test="google-health-reconnect"]').getByRole('link', { name: 'Reconnect' }))
+    .toHaveAttribute('href', '/api/integrations/google-health/connect')
+
+  await goto('/workouts/log', { waitUntil: 'hydration' })
+  await page.locator('[data-test="navbar-google-health"]').click()
+  await expect(page).toHaveURL(/\/settings\/data$/)
+  await expect(page.locator('[data-test="google-health"]').getByRole('link', { name: 'Reconnect' })).toBeVisible()
+
+  await apiFetch(page, 'POST', '/api/integrations/_test/seed-google-health', { status: 'active' })
+  await goto('/', { waitUntil: 'hydration' })
+  await expect(page.locator('[data-test="google-health-reconnect"]')).toHaveCount(0)
+  await expect(page.locator('[data-test="navbar-google-health"]')).toHaveCount(0)
+})
+
 test('a scope not granted says so', async ({ page, goto }) => {
   await goto('/', { waitUntil: 'hydration' })
   await registerViaApi(page, makeUser())

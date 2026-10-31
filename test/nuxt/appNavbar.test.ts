@@ -1,13 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import { h } from 'vue'
+import { h, ref } from 'vue'
 import { mockNuxtImport, mountSuspended } from '@nuxt/test-utils/runtime'
 import AppNavbar from '../../app/components/AppNavbar.vue'
 import AppMenuButton from '../../app/components/AppMenuButton.vue'
 
 const go = vi.fn()
-const { navigate } = vi.hoisted(() => ({ navigate: vi.fn() }))
+const { navigate, needsReconnect } = vi.hoisted(() => ({ navigate: vi.fn(), needsReconnect: { value: false } }))
 mockNuxtImport('navigateTo', () => navigate)
 mockNuxtImport('useBackOrTo', () => () => go)
+mockNuxtImport('useGoogleHealthReconnect', () => () => ref(needsReconnect.value))
 
 describe('AppNavbar', () => {
   it('shows the drawer toggle and no back button on a hub page', async () => {
@@ -50,6 +51,22 @@ describe('AppNavbar', () => {
     })
     expect(wrapper.find('[data-test="custom-title"]').exists()).toBe(true)
     expect(wrapper.find('[data-test="custom-right"]').exists()).toBe(true)
+  })
+})
+
+describe('AppNavbar Google Health warning', () => {
+  it('links to the data settings while a reconnect is needed', async () => {
+    needsReconnect.value = true
+    const wrapper = await mountSuspended(AppNavbar, { props: { title: 'Log' } })
+    const link = wrapper.find('[data-test="navbar-google-health"]')
+    expect(link.attributes('href')).toBe('/settings/data')
+    expect(link.attributes('aria-label')).toBe('Google Health needs to be reconnected')
+    needsReconnect.value = false
+  })
+
+  it('stays out of the way otherwise', async () => {
+    const wrapper = await mountSuspended(AppNavbar, { props: { title: 'Log' } })
+    expect(wrapper.find('[data-test="navbar-google-health"]').exists()).toBe(false)
   })
 })
 
