@@ -1,0 +1,240 @@
+<script setup lang="ts">
+import type { RestoreSummary } from '~~/shared/types/restore'
+import { RESTORE_MAX_BYTES } from '~~/shared/utils/restoreLimits'
+import { errorMessage } from '~/utils/apiError'
+
+type JobStatus = 'queued' | 'running' | 'done' | 'failed'
+
+interface RestoreJob {
+  id: number
+  status: JobStatus
+  result: unknown
+  error: string | null
+  warning: string | null
+}
+
+const CONFIRM_WORD = 'RESTORE'
+const WARNING =
+  'Your email, password and sign-in methods stay the same. Google Health and access tokens aren\'t in the file.'
+const LOST_MESSAGE = 'It may still be running. Reload this page later before restoring again.'
+
+const toast = useToast()
+const today = useTodayOrNow()
+
+const file = ref<File | null>(null)
+const fileName = ref('')
+const reading = ref(false)
+const parsed = ref<Record<string, unknown> | null>(null)
+const summary = ref<RestoreSummary | null>(null)
+const typed = ref('')
+const status = ref<JobStatus | null>(null)
+const error = ref<string | null>(null)
+const nothingChanged = ref(false)
+const lost = ref(false)
+const poller = useJobPoll<RestoreJob>()
+let previewRun = 0
+
+const running = computed(() => status.value === 'queued' || status.value === 'running')
+const canSubmit = computed(() => typed.value === CONFIRM_WORD && !running.value && !lost.value)
+const exportedOn = computed(() =>
+  summary.value
+    ? new Date(summary.value.exportedAt).toLocaleDateString('en-US', { dateStyle: 'medium' })
+    : ''
+)
+
+function counted(value: number, noun: string) {
+  return `${value.toLocaleString('en-US')} ${noun}${value === 1 ? '' : 's'}`
+}
+
+function clearRestore() {
+  previewRun++
+  reading.value = false
+  poller.stop()
+  parsed.value = null
+  summary.value = null
+  typed.value = ''
+  status.value = null
+  error.value = null
+  nothingChanged.value = false
+  lost.value = false
+  fileName.value = ''
+}
+
+function reset() {
+  clearRestore()
+  file.value = null
+}
+
+watch(file, async (picked) => {
+  if (!picked) return
+  clearRestore()
+  fileName.value = picked.name
+  if (picked.size > RESTORE_MAX_BYTES) {
+    error.value = 'This export is larger than 50 MB.'
+    file.value = null
+    return
+  }
+  const current = ++previewRun
+  reading.value = true
+  try {
+    let body: Record<string, unknown>
+    try {
+      body = JSON.parse(await picked.text()) as Record<string, unknown>
+    } catch {
+      if (current === previewRun) error.value = 'This file isn\'t a My Fitness Journal export.'
+      return
+    }
+    const data = await apiFetch<RestoreSummary>('/api/settings/restore/preview', { method: 'POST', body })
+    if (current !== previewRun) return
+    parsed.value = body
+    summary.value = data
+  } catch (err: unknown) {
+    if (current === previewRun) error.value = errorMessage(err, 'Couldn’t read this file')
+  } finally {
+    if (current === previewRun) {
+      reading.value = false
+      if (!summary.value) file.value = null
+    }
+  }
+})
+
+function poll(jobId: number) {
+  poller.start(`/api/settings/restore/${jobId}`, {
+    onJob: (job) => {
+      status.value = job.status
+      if (job.status === 'done') {
+        reloadNuxtApp()
+        return true
+      }
+      if (job.status === 'failed') {
+        error.value = job.error ?? 'The restore failed.'
+        nothingChanged.value = true
+        return true
+      }
+      return false
+    },
+    onGiveUp: (err, mayBeRunning) => {
+      status.value = null
+      if (mayBeRunning) {
+        lost.value = true
+        toast.add({ title: 'Lost track of the restore', description: LOST_MESSAGE, color: 'error' })
+      } else {
+        error.value = errorMessage(err, 'The restore failed.')
+      }
+    }
+  })
+}
+
+async function submit() {
+  if (!parsed.value || !canSubmit.value) return
+  status.value = 'queued'
+  error.value = null
+  try {
+    const { jobId } = await apiFetch<{ jobId: number }>('/api/settings/restore', { method: 'POST', body: parsed.value })
+    poll(jobId)
+  } catch (err: unknown) {
+    status.value = null
+    error.value = errorMessage(err, 'Couldn’t start the restore')
+  }
+}
+</script>
+
+<template>
+  <div class="flex w-full min-w-0 flex-col gap-4">
+    <UFormField v-if="!summary" label="Export file (.json)" name="restoreFile">
+      <UFileUpload
+        v-model="file"
+        accept=".json,application/json"
+        layout="list"
+        label="Drop your export .json here"
+        description="or tap to choose it"
+        :file-image="false"
+        :file-delete="false"
+        file-icon="i-lucide-file-json"
+        :disabled="reading"
+        class="w-full"
+        data-test="restore-file"
+      />
+    </UFormField>
+    <p v-if="reading" class="text-sm text-dimmed" data-test="restore-reading">Reading the export…</p>
+
+    <UAlert
+      v-if="error"
+      color="error"
+      variant="subtle"
+      title="Can’t restore"
+      :description="nothingChanged ? `${error} Nothing was changed.` : error"
+      data-test="restore-error"
+    />
+
+    <template v-if="summary">
+      <div class="flex min-w-0 flex-col gap-1 text-sm wrap-anywhere" data-test="restore-summary">
+        <p class="text-highlighted">Exported {{ exportedOn }}</p>
+        <p class="text-dimmed">
+          {{ counted(summary.workouts, 'workout') }} · {{ counted(summary.sets, 'set') }} ·
+          {{ counted(summary.diaryDays, 'diary day') }} · {{ counted(summary.foods, 'food') }} ·
+          {{ counted(summary.measurements, 'measurement') }}
+        </p>
+        <p class="text-dimmed">{{ fileName }}</p>
+      </div>
+
+      <UAlert
+        color="warning"
+        variant="subtle"
+        icon="i-lucide-triangle-alert"
+        title="This replaces all the data in this account."
+        :description="WARNING"
+      >
+        <template #actions>
+          <UButton
+            label="Download a backup first"
+            icon="i-lucide-download"
+            :href="`/api/export?today=${today}`"
+            external
+            download
+            size="xs"
+            variant="outline"
+            color="neutral"
+            data-test="restore-backup"
+          />
+        </template>
+      </UAlert>
+
+      <UFormField :label="`Type ${CONFIRM_WORD} to confirm`" name="restoreConfirm">
+        <UInput
+          v-model="typed"
+          :disabled="running"
+          autocomplete="off"
+          autocapitalize="characters"
+          class="w-full"
+          data-test="restore-confirm"
+        />
+      </UFormField>
+
+      <div class="flex flex-wrap gap-2">
+        <UButton
+          label="Restore"
+          color="error"
+          :loading="running"
+          :disabled="!canSubmit"
+          data-test="restore-submit"
+          @click="submit"
+        />
+        <UButton
+          label="Choose another file"
+          variant="ghost"
+          color="neutral"
+          :disabled="running"
+          data-test="restore-reset"
+          @click="reset"
+        />
+      </div>
+      <p v-if="running" class="text-sm text-dimmed" data-test="restore-status">
+        Restoring… this can take a few minutes for years of history.
+      </p>
+      <p v-if="lost" class="text-sm text-warning" data-test="restore-lost">
+        Lost track of the restore. {{ LOST_MESSAGE }}
+      </p>
+    </template>
+  </div>
+</template>

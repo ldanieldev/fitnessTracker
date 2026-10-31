@@ -6,7 +6,7 @@ import {
   DEFAULT_BODY_LIMIT,
   pathOnly
 } from '../../server/utils/requestGuards/rules'
-import { RESTORE_MAX_BYTES } from '../../server/utils/restore/limits'
+import { RESTORE_MAX_BYTES } from '../../shared/utils/restoreLimits'
 import { FITNOTES_MAX_BYTES } from '../../server/utils/workouts/fitnotes/input'
 
 describe('pathOnly', () => {

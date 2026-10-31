@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm'
 import { expect, test } from '@nuxt/test-utils/playwright'
 import { withAdminDb } from './adminDb'
 import { apiFetch, makeUser, registerViaApi, tokenFetch, uniquePrefix } from './helpers'
-import { RESTORE_MAX_BYTES } from '../../server/utils/restore/limits'
+import { RESTORE_MAX_BYTES } from '../../shared/utils/restoreLimits'
 
 interface AccountExport {
   format: string

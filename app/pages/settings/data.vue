@@ -66,6 +66,19 @@ const tokensDescription = 'Let a script or an AI assistant read and update your 
       </div>
     </section>
 
+    <section class="flex flex-col gap-3" aria-labelledby="data-restore-heading" data-test="data-restore">
+      <h2 id="data-restore-heading" class="text-xs font-medium text-dimmed uppercase">Restore</h2>
+      <UPageCard
+        title="Restore from an export"
+        description="Replace everything in this account with an export file."
+        variant="subtle"
+        :ui="{ container: 'min-w-0' }"
+        data-test="restore-card"
+      >
+        <SettingsAccountRestore />
+      </UPageCard>
+    </section>
+
     <section class="flex flex-col gap-3" aria-labelledby="data-integrations-heading" data-test="data-integrations">
       <h2 id="data-integrations-heading" class="text-xs font-medium text-dimmed uppercase">Integrations</h2>
       <UPageCard

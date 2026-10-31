@@ -1,4 +1,5 @@
 import { createError, readBody, type H3Event } from 'h3'
+import type { RestoreSummary } from '~~/shared/types/restore'
 import { EXPORT_FORMAT, EXPORT_VERSION, accountTables } from '~~/server/utils/export/account'
 
 export type Row = Record<string, unknown>
@@ -9,15 +10,6 @@ export interface RestoreFile {
   exportedAt: string
   tables: Record<string, Row[]>
   reference: Record<string, Row[]>
-}
-
-export interface RestoreSummary {
-  exportedAt: string
-  workouts: number
-  sets: number
-  diaryDays: number
-  foods: number
-  measurements: number
 }
 
 const REFERENCE_TABLES = [
