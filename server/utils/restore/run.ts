@@ -1,7 +1,7 @@
 import { and, eq } from 'drizzle-orm'
 import { importJobs } from '~~/server/db/schema'
 import { db } from '~~/server/utils/db'
-import { claimImportJob, refuseImportJob } from '~~/server/utils/importClaim'
+import { claimImportJob, refuseImportJob, RESTORE_EXPIRED } from '~~/server/utils/importClaim'
 import { markReported } from '~~/server/utils/inngest/reported'
 import { logger } from '~~/server/utils/logger'
 import { applyRestore, type RestoreResult } from '~~/server/utils/restore/apply'
@@ -10,6 +10,7 @@ import { parseRestoreFile } from '~~/server/utils/restore/validate'
 import { rebuildUserRollups } from '~~/server/utils/workouts/rollups'
 
 export interface RestoreJobResult extends RestoreResult {
+  rollups: 'done' | 'failed'
   warning?: string
 }
 
@@ -31,19 +32,19 @@ function withoutRowValues(err: unknown): Error {
 }
 
 async function rebuildAfterRestore(jobId: number, userId: number, result: RestoreResult): Promise<RestoreJobResult> {
+  let finished: RestoreJobResult = { ...result, rollups: 'done' }
   try {
     await rebuildUserRollups(userId)
-    return result
   } catch (err) {
     logger.error({ err: withoutRowValues(err), jobId, userId, source: 'restore' }, 'restore rollup rebuild failed')
+    finished = { ...result, rollups: 'failed', warning: ROLLUP_WARNING }
   }
-  const warned = { ...result, warning: ROLLUP_WARNING }
   try {
-    await db.update(importJobs).set({ result: warned }).where(eq(importJobs.id, jobId))
+    await db.update(importJobs).set({ result: finished }).where(eq(importJobs.id, jobId))
   } catch (updateErr) {
-    logger.error({ err: updateErr, jobId, userId, source: 'restore' }, 'restore warning not stored')
+    logger.error({ err: updateErr, jobId, userId, source: 'restore' }, 'restore rollup marker not stored')
   }
-  return warned
+  return finished
 }
 
 export async function runRestore(jobId: number, userId: number): Promise<RestoreJobResult> {
@@ -62,6 +63,10 @@ export async function runRestore(jobId: number, userId: number): Promise<Restore
   if (claim.outcome === 'not_queued') {
     logger.info({ jobId, userId, source: 'restore' }, 'import job not run: no longer queued')
     throw markReported(new Error(`Restore job ${jobId} is not queued`))
+  }
+  if (claim.outcome === 'expired') {
+    logger.warn({ jobId, userId, source: 'restore' }, 'import job refused: queued too long')
+    return refuseImportJob(db, jobId, RESTORE_EXPIRED)
   }
   if (claim.outcome !== 'claimed') {
     logger.warn({ jobId, userId, source: 'restore' }, 'import job refused: another job is running')

@@ -95,10 +95,10 @@ describe('addSharedFoods', () => {
     food_nutrients: [{ foodServingId: 20, nutrientId: 7, amount: '2' }]
   }
 
-  it('adds shared foods as rows with no external id or barcode', () => {
+  it('adds shared foods as rows with no external id, keeping their barcode', () => {
     expect(addSharedFoods(tables, reference).foods).toEqual([
       { id: 1, name: 'Own' },
-      { id: 2, name: 'Shared', externalId: null, barcode: null, isVerified: true }
+      { id: 2, name: 'Shared', externalId: null, barcode: '123', isVerified: true }
     ])
   })
 

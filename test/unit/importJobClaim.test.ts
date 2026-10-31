@@ -64,6 +64,28 @@ describe('claimRefusal', () => {
   })
 })
 
+describe('claimImportJob', () => {
+  it('expires a stale queued restore without moving it to running', async () => {
+    const { claimImportJob } = await import('../../server/utils/importClaim')
+    results.push([{ status: 'queued', stale: true }])
+    await expect(claimImportJob(fakeDb as never, 42, 7, 'restore')).resolves.toEqual({ outcome: 'expired' })
+    expect(sets).toEqual([])
+  })
+
+  it('claims a queued restore that is not stale', async () => {
+    const { claimImportJob } = await import('../../server/utils/importClaim')
+    results.push([{ status: 'queued', stale: false }], [], [{ id: 42 }])
+    await expect(claimImportJob(fakeDb as never, 42, 7, 'restore')).resolves.toMatchObject({ outcome: 'claimed' })
+  })
+
+  it.each(['fitnotes', 'mymacros'] as const)('still claims a stale queued %s job', async (source) => {
+    const { claimImportJob } = await import('../../server/utils/importClaim')
+    results.push([{ status: 'queued', stale: true }], [], [{ id: 42 }])
+    await expect(claimImportJob(fakeDb as never, 42, 7, source)).resolves.toMatchObject({ outcome: 'claimed' })
+    expect(sets).toEqual([{ status: 'running' }])
+  })
+})
+
 describe('runMyMacrosImport', () => {
   it('refuses a job that is not queued for that user without touching anything else', async () => {
     const { runMyMacrosImport } = await import('../../server/utils/nutrition/mymacros/run')

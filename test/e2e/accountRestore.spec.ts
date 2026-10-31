@@ -26,10 +26,14 @@ interface RestoreJob {
 
 type Goto = (url: string, opts?: { waitUntil: 'hydration' }) => Promise<unknown>
 
+async function currentUserId(page: Page) {
+  return (await apiFetch<{ user: { id: number } }>(page, 'GET', '/api/_auth/session')).json.user.id
+}
+
 async function signIn(page: Page, goto: Goto) {
   await goto('/', { waitUntil: 'hydration' })
   await registerViaApi(page, makeUser())
-  return (await apiFetch<{ user: { id: number } }>(page, 'GET', '/api/_auth/session')).json.user.id
+  return currentUserId(page)
 }
 
 async function exportFile(page: Page) {
@@ -50,6 +54,13 @@ async function job(page: Page, jobId: number) {
 
 async function setJobs(userId: number, change: ReturnType<typeof sql>) {
   await withAdminDb((db) => db.execute(sql`update app.import_jobs set ${change} where user_id = ${userId}`))
+}
+
+async function sessionEpoch(userId: number) {
+  return withAdminDb(async (db) => {
+    const { rows } = await db.execute(sql`select session_epoch from app.users where id = ${userId}`)
+    return rows[0]!.session_epoch
+  })
 }
 
 async function storedPayload(jobId: number) {
@@ -137,6 +148,10 @@ test('an access token gets a 403 from every restore route', async ({ page, goto,
     const token = created.json.token
     expect((await tokenFetch(ctx, base, token, 'POST', '/api/settings/restore/preview', file)).status).toBe(403)
     expect((await tokenFetch(ctx, base, token, 'POST', '/api/settings/restore', file)).status).toBe(403)
+    const run = await tokenFetch(ctx, base, token, 'POST', '/api/settings/_test/run-restore', {
+      jobId: queued.json.jobId
+    })
+    expect(run.status).toBe(403)
     const status = await tokenFetch(ctx, base, token, 'GET', `/api/settings/restore/${queued.json.jobId}`)
     expect(status.status).toBe(403)
   } finally {
@@ -164,6 +179,67 @@ test('a second job is refused while one is queued or running, until the first go
 
   await setJobs(userId, sql`updated_at = now() - interval '2 hours'`)
   expect((await queue(page, file)).status).toBe(201)
+})
+
+test('a queued restore past the hour is refused and changes nothing, and a fresh one runs', async ({ page, goto }) => {
+  const userId = await signIn(page, goto)
+  await apiFetch(page, 'PUT', '/api/days/2026-10-04/note', { note: 'in the file' })
+  const file = await exportFile(page)
+  await apiFetch(page, 'PUT', '/api/days/2026-10-05/note', { note: 'newer than the file' })
+  const before = await exportFile(page)
+
+  const stale = (await queue(page, file)).json.jobId
+  await setJobs(userId, sql`updated_at = now() - interval '61 minutes'`)
+  expect((await runJob(page, stale)).ok).toBe(false)
+
+  expect((await job(page, stale)).json).toMatchObject({
+    status: 'failed',
+    error: 'This restore expired before it finished, so nothing changed. Upload the file again.',
+    result: null
+  })
+  expect(await storedPayload(stale)).toEqual({})
+  expect(withoutExportedAt(await exportFile(page))).toEqual(withoutExportedAt(before))
+
+  const fresh = (await queue(page, file)).json.jobId
+  await setJobs(userId, sql`updated_at = now() - interval '59 minutes'`)
+  expect((await runJob(page, fresh)).status).toBe(200)
+  expect((await job(page, fresh)).json.status).toBe('done')
+  expect((await exportFile(page)).tables.day_notes!.map((n) => n.body)).toEqual(['in the file'])
+})
+
+for (const status of ['queued', 'running']) {
+  test(`a new restore empties a stale ${status} job, and leaves other accounts' jobs alone`, async ({ page, goto }) => {
+    const otherUser = await signIn(page, goto)
+    const file = await exportFile(page)
+    const otherJob = (await queue(page, file)).json.jobId
+    await setJobs(otherUser, sql`updated_at = now() - interval '2 hours'`)
+
+    await apiFetch(page, 'DELETE', '/api/_auth/session')
+    await registerViaApi(page, makeUser())
+    const userId = await currentUserId(page)
+    const stale = (await queue(page, file)).json.jobId
+    await setJobs(userId, sql`status = ${status}, updated_at = now() - interval '2 hours'`)
+    expect(await storedPayload(stale)).toMatchObject({ exportedAt: file.exportedAt })
+
+    const next = (await queue(page, file)).json.jobId
+    expect((await job(page, stale)).json).toMatchObject({
+      status: 'failed',
+      error: 'This restore expired before it finished, so nothing changed. Upload the file again.'
+    })
+    expect(await storedPayload(stale)).toEqual({})
+    expect(await storedPayload(next)).toMatchObject({ exportedAt: file.exportedAt })
+    expect(await storedPayload(otherJob)).toMatchObject({ exportedAt: file.exportedAt })
+  })
+}
+
+test('a stale queued FitNotes job still runs', async ({ page, goto }) => {
+  const userId = await signIn(page, goto)
+  const created = await apiFetch<{ jobId: number }>(page, 'POST', '/api/workouts/import/fitnotes', {
+    csv: FITNOTES_CSV
+  })
+  await setJobs(userId, sql`updated_at = now() - interval '2 hours'`)
+  const run = await apiFetch(page, 'POST', '/api/workouts/_test/run-fitnotes-import', { jobId: created.json.jobId })
+  expect(run.status).toBe(200)
 })
 
 test('a queued FitNotes job blocks a restore too', async ({ page, goto }) => {
@@ -444,7 +520,8 @@ test.describe('restored data', () => {
     const empty = Object.entries(source.tables).filter(([, rows]) => !rows.length)
     expect(empty.map(([name]) => name)).toEqual([])
     expect(source.reference.foods!.map((food) => food.id)).toContain(seeded.snapshotOnlyFood)
-    expect(source.reference.foods!.some((food) => typeof food.barcode === 'string')).toBe(true)
+    const barcoded = source.reference.foods!.find((food) => typeof food.barcode === 'string')!
+    expect(barcoded).toBeDefined()
     expect(source.reference.foods!.map((food) => food.id)).not.toContain(seeded.forkOnlyFood)
     expect(forksOutsideFile(source)).toEqual([seeded.forkOnlyFood])
     const snapshot = source.tables.diary_entries!.find((row) => row.entryType === 'recipe')!.ingredientSnapshot as Row[]
@@ -467,11 +544,14 @@ test.describe('restored data', () => {
       rows: rowCount(source),
       exercisesCreated: 0,
       foodsCreated: source.reference.foods!.length,
-      snapshotItemsDropped: 0
+      snapshotItemsDropped: 0,
+      rollups: 'done'
     })
 
     const restored = await exportFile(page)
     expect(restored.reference.foods).toEqual([])
+    const recreated = restored.tables.foods!.find((food) => food.name === barcoded.name)!
+    expect(recreated).toMatchObject({ barcode: barcoded.barcode, externalId: null })
     expect(restored.reference.food_servings).toEqual([])
     expect(restored.reference.food_nutrients).toEqual([])
     for (const rows of Object.values(restored.tables)) {
@@ -589,9 +669,12 @@ test.describe('restored data', () => {
     const bId = await signInAgain(page, user)
     const created = await apiFetch<{ token: string }>(page, 'POST', '/api/tokens', { name: uniquePrefix('tok') })
     const before = (await exportFile(page)).tables
+    const epochBefore = await sessionEpoch(bId)
+    expect(epochBefore).not.toBe(9)
     await restore(page, source)
 
     const after = (await exportFile(page)).tables
+    expect(await sessionEpoch(bId)).toBe(epochBefore)
     expect(after.users![0]).toMatchObject({
       id: bId,
       email: user.email,
@@ -616,6 +699,24 @@ test.describe('restored data', () => {
     expect((await apiFetch(page, 'POST', '/api/auth/login', user)).status).toBe(200)
     const session = await apiFetch<{ user: { id: number; email: string } }>(page, 'GET', '/api/_auth/session')
     expect(session.json.user).toMatchObject({ id: bId, email: user.email })
+  })
+
+  test('rows keep their relative id order, whatever order the file lists them in', async ({ page, goto }) => {
+    await signIn(page, goto)
+    await seedAccount(page)
+    const source = await exportFile(page)
+    const sets = source.tables.workout_sets!
+    expect(sets.length).toBeGreaterThan(1)
+    const inIdOrder = [...sets].sort((a, b) => (a.id as number) - (b.id as number))
+    source.tables.workout_sets = [...inIdOrder].reverse()
+
+    await signInAgain(page)
+    await restore(page, source)
+
+    const restored = [...(await exportFile(page)).tables.workout_sets!]
+    restored.sort((a, b) => (a.id as number) - (b.id as number))
+    const shape = ({ reps, weight, createdAt }: Row) => ({ reps, weight, createdAt })
+    expect(restored.map(shape)).toEqual(inIdOrder.map(shape))
   })
 
   test('the first status read after done puts the file\'s settings in the session', async ({ page, goto }) => {
@@ -645,6 +746,8 @@ test.describe('restored data', () => {
     const catalogue = await records(page, seeded.squatId)
     expect(own.highlights.some((row) => row.value !== null)).toBe(true)
     expect(catalogue.highlights.some((row) => row.value !== null)).toBe(true)
+    expect(own.repMax.length).toBeGreaterThan(0)
+    expect(catalogue.repMax.length).toBeGreaterThan(0)
 
     await signInAgain(page)
     await restore(page, source)

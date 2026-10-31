@@ -384,7 +384,7 @@ function byId(rows: Row[] | undefined): Row[] {
  *   are still compared.
  * - `users` fields in `USER_KEPT_FIELDS`, and `auth_providers`: these stay with the signed-in account.
  * - `exportedAt`: the time of the export, not account data.
- * - Shared foods, their servings and nutrients move from `reference` to `tables`, with `externalId` and `barcode` null.
+ * - Shared foods, their servings and nutrients move from `reference` to `tables`, with `externalId` null.
  * - `diary_entries.importKey`: always null after a restore, since its unique index is global.
  * - `foods.forkedFromFoodId` pointing at a food outside the file: becomes null.
  *
@@ -392,7 +392,7 @@ function byId(rows: Row[] | undefined): Row[] {
  * above directly, so a rewrite here can't hide a change.
  */
 export function normalize(file: AccountExport) {
-  const sharedFoods = (file.reference.foods ?? []).map((food) => ({ ...food, externalId: null, barcode: null }))
+  const sharedFoods = (file.reference.foods ?? []).map((food) => ({ ...food, externalId: null }))
   const tables: Record<string, Row[]> = {
     ...file.tables,
     foods: [...file.tables.foods!, ...sharedFoods],

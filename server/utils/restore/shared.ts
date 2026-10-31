@@ -44,10 +44,7 @@ export function restoredExerciseName(name: string, lowered: string, taken: Set<s
 export function addSharedFoods(tables: Tables, reference: Tables): Tables {
   return {
     ...tables,
-    foods: [
-      ...(tables.foods ?? []),
-      ...(reference.foods ?? []).map((food) => ({ ...food, externalId: null, barcode: null }))
-    ],
+    foods: [...(tables.foods ?? []), ...(reference.foods ?? []).map((food) => ({ ...food, externalId: null }))],
     food_servings: [...(tables.food_servings ?? []), ...(reference.food_servings ?? [])],
     food_nutrients: [...(tables.food_nutrients ?? []), ...(reference.food_nutrients ?? [])]
   }

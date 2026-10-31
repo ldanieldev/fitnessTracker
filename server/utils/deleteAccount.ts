@@ -1,4 +1,4 @@
-import { eq, inArray, sql } from 'drizzle-orm'
+import { eq, inArray, sql, type SQLWrapper } from 'drizzle-orm'
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core'
 import {
   dayNotes,
@@ -61,18 +61,14 @@ export const ACCOUNT_DATA_KEPT_TABLES = [
   'users'
 ] as const
 
-type Wipe = [name: string, table: PgTable, column: PgColumn, ownerIds?: (tx: DbClient, userId: number) => unknown]
+type OwnerIds = (tx: DbClient, userId: number) => SQLWrapper
+type Wipe = [name: string, table: PgTable, column: PgColumn, ownerIds?: OwnerIds]
 
 function owned(table: PgTable, name: string, column: PgColumn): Wipe {
   return [name, table, column]
 }
 
-function through(
-  name: string,
-  table: PgTable,
-  column: PgColumn,
-  ownerIds: (tx: DbClient, id: number) => unknown
-): Wipe {
+function through(name: string, table: PgTable, column: PgColumn, ownerIds: OwnerIds): Wipe {
   return [name, table, column, ownerIds]
 }
 
@@ -163,7 +159,7 @@ export async function deleteAccountData(tx: DbClient, userId: number): Promise<v
     union all
     select 'exercise', id, 'delete' from ${exercises} where created_by_user_id = ${userId}`)
   for (const [, table, column, ownerIds] of WIPES) {
-    await tx.delete(table).where(ownerIds ? inArray(column, ownerIds(tx, userId) as never) : eq(column, userId))
+    await tx.delete(table).where(ownerIds ? inArray(column, ownerIds(tx, userId)) : eq(column, userId))
   }
 }
 

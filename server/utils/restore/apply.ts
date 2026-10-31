@@ -63,6 +63,11 @@ function batches<T>(rows: T[]): T[][] {
   return out
 }
 
+// New ids follow old id order, because the app sorts by id in places and the export has no ORDER BY.
+function sortedById(rows: Row[]): Row[] {
+  return [...rows].sort((a, b) => (a.id as number) - (b.id as number))
+}
+
 async function restoreUserRow(tx: DbClient, userId: number, row: Row): Promise<void> {
   const fromFile = Object.fromEntries(USER_FILE_COLUMNS.map((column) => [column, row[column]]))
   const values = coerceRow(users, fromFile)
@@ -175,11 +180,11 @@ export async function applyRestore(tx: DbClient, userId: number, file: RestoreFi
   let rows = 0
   let snapshotItemsDropped = 0
   for (const spec of RESTORE_TABLES) {
-    const source = tables[spec.name]!
+    const hasId = 'id' in getTableColumns(spec.table)
+    const source = hasId ? sortedById(tables[spec.name]!) : tables[spec.name]!
     if (!source.length) continue
     rows += source.length
 
-    const hasId = 'id' in getTableColumns(spec.table)
     const ids = hasId ? await allocateIds(tx, spec.table, source.length) : []
     if (hasId) {
       const idMap = maps.get(spec.name) ?? new Map<number, number>()

@@ -92,7 +92,8 @@ beforeAll(async () => {
     )
   }
 })
-const restored = { rows: 3, exercisesCreated: 0, foodsCreated: 1, snapshotItemsDropped: 0 }
+const applied = { rows: 3, exercisesCreated: 0, foodsCreated: 1, snapshotItemsDropped: 0 }
+const restored = { ...applied, rollups: 'done' }
 
 function queuedJob() {
   results.push([{ id: 42 }], [{ status: 'queued' }], [], [{ id: 42, userId: 7, payload }])
@@ -115,7 +116,7 @@ beforeEach(() => {
   results.length = 0
   applyRestore.mockImplementation(async () => {
     ops.push('apply')
-    return restored
+    return applied
   })
   rebuildUserRollups.mockImplementation(async () => {
     ops.push('rollups')
@@ -144,9 +145,14 @@ describe('runRestore', () => {
       'apply',
       'tx.update',
       'commit',
-      'rollups'
+      'rollups',
+      'db.update'
     ])
-    expect(sets).toEqual([{ status: 'running' }, { status: 'done', result: restored, payload: {} }])
+    expect(sets).toEqual([
+      { status: 'running' },
+      { status: 'done', result: applied, payload: {} },
+      { result: restored }
+    ])
     expect(applyRestore).toHaveBeenCalledWith(tx, 7, expect.objectContaining({ exportedAt: EXPORTED_AT }))
   })
 
@@ -161,6 +167,17 @@ describe('runRestore', () => {
     await expect(run()).rejects.toThrow('Restore job 42 is not queued')
     expect(sets).toEqual([])
     expect(applyRestore).not.toHaveBeenCalled()
+  })
+
+  it('fails a queued job past the hour with its expiry message, without applying it', async () => {
+    const { RESTORE_EXPIRED } = await import('../../server/utils/importClaim')
+    results.push([{ id: 42 }], [{ status: 'queued', stale: true }])
+    await expect(run()).rejects.toThrow(RESTORE_EXPIRED)
+    expect(RESTORE_EXPIRED).toContain('expired')
+    expect(RESTORE_EXPIRED).toContain('nothing changed')
+    expect(sets).toEqual([{ status: 'failed', error: RESTORE_EXPIRED, payload: {} }])
+    expect(applyRestore).not.toHaveBeenCalled()
+    expect(rebuildUserRollups).not.toHaveBeenCalled()
   })
 
   it.each(['mymacros', 'fitnotes', 'restore'])('fails a queued job untouched while a %s job runs', async (source) => {
@@ -282,16 +299,16 @@ describe('runRestore', () => {
     const result = await run()
 
     expect(result.warning).toEqual(expect.any(String))
-    expect(result).toMatchObject(restored)
+    expect(result).toMatchObject({ ...applied, rollups: 'failed' })
     expect(sets).toEqual([
       { status: 'running' },
-      { status: 'done', result: restored, payload: {} },
-      { result: { ...restored, warning: result.warning } }
+      { status: 'done', result: applied, payload: {} },
+      { result: { ...applied, rollups: 'failed', warning: result.warning } }
     ])
     expect(log.error.mock.calls[0]![1]).toBe('restore rollup rebuild failed')
   })
 
-  it('still resolves when the warning cannot be stored', async () => {
+  it('still resolves when the marker cannot be stored', async () => {
     rebuildUserRollups.mockRejectedValue(new Error('rollups down'))
     queuedJob()
     const update = fakeDb.update
@@ -300,13 +317,13 @@ describe('runRestore', () => {
       return { ...chain, set: () => ({ where: () => Promise.reject(new Error('db down')) }) } as never
     }
     try {
-      await expect(run()).resolves.toMatchObject(restored)
+      await expect(run()).resolves.toMatchObject({ ...applied, rollups: 'failed' })
     } finally {
       fakeDb.update = update
     }
     expect(log.error.mock.calls.map((call) => call[1])).toEqual([
       'restore rollup rebuild failed',
-      'restore warning not stored'
+      'restore rollup marker not stored'
     ])
   })
 })

@@ -20,7 +20,7 @@ const tokensDescription = 'Let a script or an AI assistant read and update your 
         <div class="flex flex-col gap-3">
           <p class="text-sm text-muted">
             Keep a copy somewhere safe. Rows keep their ids, so references between them still line up, and the shared
-            exercises and foods your entries point at are included by name.
+            exercises and foods your entries point at are included in full.
           </p>
           <UButton
             label="Download all data"

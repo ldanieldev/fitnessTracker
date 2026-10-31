@@ -1,4 +1,4 @@
-import { and, eq, inArray, ne, sql } from 'drizzle-orm'
+import { and, eq, inArray, ne, not, sql } from 'drizzle-orm'
 import { importJobs } from '~~/server/db/schema'
 import type { DbClient, RootDbClient } from './db'
 import { markReported } from './inngest/reported'
@@ -7,12 +7,18 @@ type ImportJob = typeof importJobs.$inferSelect
 type OtherJob = Pick<ImportJob, 'source' | 'status'>
 type ClaimRefusal = 'busy' | 'restoring'
 
-export type ImportClaim = { outcome: 'claimed'; job: ImportJob } | { outcome: 'not_queued' | ClaimRefusal }
+export type ImportClaim =
+  | { outcome: 'claimed'; job: ImportJob }
+  | { outcome: 'not_queued' | 'expired' | ClaimRefusal }
 
 // Advisory-lock namespace every import_jobs claim shares, so restores and imports exclude each other; second key: user.
 export const IMPORT_LOCK = 7_301_011
 
 export const IMPORT_REFUSED_BY_RESTORE = 'A restore is running; try this import again when it finishes'
+export const RESTORE_EXPIRED = 'This restore expired before it finished, so nothing changed. Upload the file again.'
+
+/** True for a job untouched for an hour: it counts as crashed, and a queued restore counts as expired. */
+export const STALE_IMPORT_JOB = sql<boolean>`${importJobs.updatedAt} <= now() - interval '1 hour'`
 
 /** The user's other queued or running jobs. One untouched for an hour counts as crashed and is left out. */
 export function activeImportJobs(client: DbClient, userId: number, exceptJobId?: number): Promise<OtherJob[]> {
@@ -23,7 +29,7 @@ export function activeImportJobs(client: DbClient, userId: number, exceptJobId?:
       and(
         eq(importJobs.userId, userId),
         inArray(importJobs.status, ['queued', 'running']),
-        sql`${importJobs.updatedAt} > now() - interval '1 hour'`,
+        not(STALE_IMPORT_JOB),
         exceptJobId === undefined ? undefined : ne(importJobs.id, exceptJobId)
       )
     )
@@ -45,12 +51,14 @@ export async function claimImportJob(
 ): Promise<ImportClaim> {
   return client.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${IMPORT_LOCK}, ${userId})`)
-    const status = await tx
-      .select({ status: importJobs.status })
+    const queued = await tx
+      .select({ status: importJobs.status, stale: STALE_IMPORT_JOB })
       .from(importJobs)
       .where(and(eq(importJobs.id, jobId), eq(importJobs.userId, userId), eq(importJobs.source, source)))
-      .then((r) => r[0]?.status)
-    if (status !== 'queued') return { outcome: 'not_queued' }
+      .then((r) => r[0])
+    if (queued?.status !== 'queued') return { outcome: 'not_queued' }
+    // A restore replaces the account, so a late delivery must not wipe it back to a file confirmed hours ago.
+    if (source === 'restore' && queued.stale) return { outcome: 'expired' }
     const refusal = claimRefusal(source, await activeImportJobs(tx, userId, jobId))
     if (refusal) return { outcome: refusal }
     const job = await tx

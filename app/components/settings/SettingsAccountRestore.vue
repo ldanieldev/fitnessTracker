@@ -8,7 +8,7 @@ type JobStatus = 'queued' | 'running' | 'done' | 'failed'
 interface RestoreJob {
   id: number
   status: JobStatus
-  result: unknown
+  result: { rollups?: 'done' | 'failed' } | null
   error: string | null
   warning: string | null
 }
@@ -17,6 +17,7 @@ const CONFIRM_WORD = 'RESTORE'
 const WARNING =
   'Your email, password and sign-in methods stay the same. Google Health and access tokens aren\'t in the file.'
 const LOST_MESSAGE = 'It may still be running. Reload this page later before restoring again.'
+const ROLLUP_WAIT_MS = 30_000
 
 const toast = useToast()
 const today = useTodayOrNow()
@@ -31,8 +32,10 @@ const status = ref<JobStatus | null>(null)
 const error = ref<string | null>(null)
 const nothingChanged = ref(false)
 const lost = ref(false)
+const rollupWarning = ref<string | null>(null)
 const poller = useJobPoll<RestoreJob>()
 let previewRun = 0
+let reloadTimer: ReturnType<typeof setTimeout> | undefined
 
 const running = computed(() => status.value === 'queued' || status.value === 'running')
 const canSubmit = computed(
@@ -100,14 +103,32 @@ watch(file, async (picked) => {
   }
 })
 
+function reloadAfterRestore() {
+  clearTimeout(reloadTimer)
+  poller.stop()
+  reloadNuxtApp()
+}
+
+function waitForRollups(job: RestoreJob) {
+  const rollups = job.result?.rollups
+  if (rollups === 'failed') {
+    clearTimeout(reloadTimer)
+    rollupWarning.value = job.warning
+    return true
+  }
+  if (rollups === 'done') {
+    reloadAfterRestore()
+    return true
+  }
+  reloadTimer ??= setTimeout(reloadAfterRestore, ROLLUP_WAIT_MS)
+  return false
+}
+
 function poll(jobId: number) {
   poller.start(`/api/settings/restore/${jobId}`, {
     onJob: (job) => {
       status.value = job.status
-      if (job.status === 'done') {
-        reloadNuxtApp()
-        return true
-      }
+      if (job.status === 'done') return waitForRollups(job)
       if (job.status === 'failed') {
         error.value = job.error ?? 'The restore failed.'
         nothingChanged.value = true
@@ -116,6 +137,10 @@ function poll(jobId: number) {
       return false
     },
     onGiveUp: (err, mayBeRunning) => {
+      if (status.value === 'done') {
+        reloadAfterRestore()
+        return
+      }
       status.value = null
       if (mayBeRunning) {
         lost.value = true
@@ -126,6 +151,8 @@ function poll(jobId: number) {
     }
   })
 }
+
+onBeforeUnmount(() => clearTimeout(reloadTimer))
 
 async function submit() {
   if (!parsed.value || !canSubmit.value) return
@@ -227,7 +254,7 @@ async function submit() {
           label="Choose another file"
           variant="ghost"
           color="neutral"
-          :disabled="running || lost"
+          :disabled="running || lost || status === 'done'"
           data-test="restore-reset"
           @click="reset"
         />
@@ -235,6 +262,30 @@ async function submit() {
       <p v-if="running" class="text-sm text-dimmed" data-test="restore-status">
         Restoring… this can take a few minutes for years of history.
       </p>
+      <p v-if="status === 'done' && !rollupWarning" class="text-sm text-dimmed" data-test="restore-finishing">
+        Restored. Updating your workout stats…
+      </p>
+      <UAlert
+        v-if="rollupWarning"
+        color="warning"
+        variant="subtle"
+        icon="i-lucide-triangle-alert"
+        title="Restored, with a warning"
+        :description="rollupWarning"
+        data-test="restore-warning"
+      >
+        <template #actions>
+          <UButton
+            label="Reload"
+            icon="i-lucide-refresh-cw"
+            size="xs"
+            variant="outline"
+            color="neutral"
+            data-test="restore-reload"
+            @click="reloadNuxtApp()"
+          />
+        </template>
+      </UAlert>
       <p v-if="lost" class="text-sm text-warning" data-test="restore-lost">
         Lost track of the restore. {{ LOST_MESSAGE }}
       </p>

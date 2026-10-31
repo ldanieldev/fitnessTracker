@@ -234,7 +234,7 @@ export async function performFitNotesImport(
 
 export async function runFitNotesImport(jobId: number, userId: number): Promise<FitNotesImportResult> {
   const job = await db
-    .select()
+    .select({ id: importJobs.id })
     .from(importJobs)
     .where(and(eq(importJobs.id, jobId), eq(importJobs.userId, userId), eq(importJobs.source, 'fitnotes')))
     .then((r) => r[0])
@@ -253,7 +253,7 @@ export async function runFitNotesImport(jobId: number, userId: number): Promise<
     logger.warn({ jobId, userId, source: 'fitnotes' }, 'import job refused: a restore is running')
     return refuseImportJob(db, jobId, IMPORT_REFUSED_BY_RESTORE)
   }
-  if (claim.outcome === 'busy') {
+  if (claim.outcome !== 'claimed') {
     logger.warn({ jobId, userId, source: 'fitnotes' }, 'import job refused: another import is running')
     return refuseImportJob(db, jobId, 'Another FitNotes import is still running; try again when it finishes')
   }
@@ -262,7 +262,7 @@ export async function runFitNotesImport(jobId: number, userId: number): Promise<
     // Imported days, long skip runs and the rollup rebuild bump updated_at, so a long import never reads as crashed.
     const heartbeat = (tx: DbClient) =>
       tx.update(importJobs).set({ updatedAt: new Date() }).where(eq(importJobs.id, jobId))
-    const result = await performFitNotesImport(job.userId, job.payload as FitNotesImportPayload, heartbeat)
+    const result = await performFitNotesImport(userId, claim.job.payload as FitNotesImportPayload, heartbeat)
     await db.update(importJobs).set({ status: 'done', result, payload: {} }).where(eq(importJobs.id, jobId))
     logger.info(
       { jobId, userId, source: 'fitnotes', ...result, durationMs: Date.now() - startedAt },

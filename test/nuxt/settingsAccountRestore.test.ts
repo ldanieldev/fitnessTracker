@@ -29,6 +29,16 @@ const summary = {
 }
 const exportFile = { format: 'my-fitness-journal-export', version: 2, tables: {} }
 
+function doneJob(rollups?: 'done' | 'failed') {
+  return {
+    id: 6,
+    status: 'done',
+    result: rollups ? { rollups } : {},
+    error: null,
+    warning: rollups === 'failed' ? 'Stats may be out of date' : null
+  }
+}
+
 function selectFile(wrapper: Awaited<ReturnType<typeof mountSuspended>>, text: string, size?: number) {
   const input = wrapper.find('input[data-test="restore-file"]').element as HTMLInputElement
   const file = new File([text], 'export.json', { type: 'application/json' })
@@ -40,6 +50,12 @@ function selectFile(wrapper: Awaited<ReturnType<typeof mountSuspended>>, text: s
 async function pickValid(wrapper: Awaited<ReturnType<typeof mountSuspended>>) {
   selectFile(wrapper, JSON.stringify(exportFile))
   await vi.waitFor(() => expect(wrapper.find('[data-test="restore-summary"]').exists()).toBe(true))
+}
+
+async function submitRestore(wrapper: Awaited<ReturnType<typeof mountSuspended>>) {
+  await pickValid(wrapper)
+  await wrapper.find('input[data-test="restore-confirm"]').setValue('RESTORE')
+  await wrapper.find('[data-test="restore-submit"]').trigger('click')
 }
 
 afterEach(() => {
@@ -182,18 +198,78 @@ describe('SettingsAccountRestore', () => {
   it('reloads the app when the job is done', async () => {
     registerEndpoint('/api/settings/restore/preview', { method: 'POST', handler: () => summary })
     registerEndpoint('/api/settings/restore', { method: 'POST', handler: () => ({ jobId: 6 }) })
-    registerEndpoint('/api/settings/restore/6', () => ({
-      id: 6,
-      status: 'done',
-      result: {},
-      error: null,
-      warning: null
-    }))
+    registerEndpoint('/api/settings/restore/6', () => doneJob('done'))
     const wrapper = await mountSuspended(SettingsAccountRestore)
     await pickValid(wrapper)
     await wrapper.find('input[data-test="restore-confirm"]').setValue('RESTORE')
     await wrapper.find('[data-test="restore-submit"]').trigger('click')
     await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: 4000 })
+    wrapper.unmount()
+  })
+
+  it('waits for the rollup marker before reloading', async () => {
+    let polls = 0
+    registerEndpoint('/api/settings/restore/preview', { method: 'POST', handler: () => summary })
+    registerEndpoint('/api/settings/restore', { method: 'POST', handler: () => ({ jobId: 6 }) })
+    registerEndpoint('/api/settings/restore/6', () => doneJob(++polls > 1 ? 'done' : undefined))
+    const wrapper = await mountSuspended(SettingsAccountRestore)
+    await submitRestore(wrapper)
+    await vi.waitFor(() => expect(wrapper.find('[data-test="restore-finishing"]').exists()).toBe(true), {
+      timeout: 4000
+    })
+    expect(reload).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: 4000 })
+    expect(polls).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('reloads anyway when the marker has not arrived after 30 seconds', async () => {
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    registerEndpoint('/api/settings/restore/preview', { method: 'POST', handler: () => summary })
+    registerEndpoint('/api/settings/restore', { method: 'POST', handler: () => ({ jobId: 6 }) })
+    registerEndpoint('/api/settings/restore/6', () => doneJob())
+    const wrapper = await mountSuspended(SettingsAccountRestore)
+    await submitRestore(wrapper)
+    const capTimer = () => timers.mock.calls.find(([, ms]) => ms === 30_000)
+    await vi.waitFor(() => expect(capTimer()).toBeDefined(), { timeout: 4000 })
+    expect(reload).not.toHaveBeenCalled()
+    ;(capTimer()![0] as () => void)()
+    expect(reload).toHaveBeenCalledTimes(1)
+    timers.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('reloads when polling gives up after done, rather than offering Restore again', async () => {
+    let handlers: { onJob: (job: unknown) => boolean; onGiveUp: (e: unknown, running: boolean) => void } | null = null
+    registerEndpoint('/api/settings/restore/preview', { method: 'POST', handler: () => summary })
+    registerEndpoint('/api/settings/restore', { method: 'POST', handler: () => ({ jobId: 6 }) })
+    pollOverride.current = (given) => {
+      handlers = given as never
+    }
+    const wrapper = await mountSuspended(SettingsAccountRestore)
+    await submitRestore(wrapper)
+    await vi.waitFor(() => expect(handlers).not.toBeNull())
+    handlers!.onJob(doneJob())
+    handlers!.onGiveUp(new Error('network'), true)
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-test="restore-lost"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows the warning with a Reload button when the rollup rebuild failed, without reloading by itself', async () => {
+    registerEndpoint('/api/settings/restore/preview', { method: 'POST', handler: () => summary })
+    registerEndpoint('/api/settings/restore', { method: 'POST', handler: () => ({ jobId: 6 }) })
+    registerEndpoint('/api/settings/restore/6', () => doneJob('failed'))
+    const wrapper = await mountSuspended(SettingsAccountRestore)
+    await submitRestore(wrapper)
+    await vi.waitFor(() => expect(wrapper.find('[data-test="restore-warning"]').exists()).toBe(true), {
+      timeout: 4000
+    })
+    expect(wrapper.find('[data-test="restore-warning"]').text()).toContain('Stats may be out of date')
+    expect(wrapper.find('[data-test="restore-finishing"]').exists()).toBe(false)
+    expect(reload).not.toHaveBeenCalled()
+    await wrapper.find('[data-test="restore-reload"]').trigger('click')
+    expect(reload).toHaveBeenCalledTimes(1)
     wrapper.unmount()
   })
 
@@ -227,22 +303,17 @@ describe('SettingsAccountRestore', () => {
     wrapper.unmount()
   })
 
-  it('keeps Restore disabled once the job is done', async () => {
+  it('keeps Restore and Choose another file disabled once the job is done', async () => {
     registerEndpoint('/api/settings/restore/preview', { method: 'POST', handler: () => summary })
     registerEndpoint('/api/settings/restore', { method: 'POST', handler: () => ({ jobId: 6 }) })
-    registerEndpoint('/api/settings/restore/6', () => ({
-      id: 6,
-      status: 'done',
-      result: {},
-      error: null,
-      warning: null
-    }))
+    registerEndpoint('/api/settings/restore/6', () => doneJob('done'))
     const wrapper = await mountSuspended(SettingsAccountRestore)
     await pickValid(wrapper)
     await wrapper.find('input[data-test="restore-confirm"]').setValue('RESTORE')
     await wrapper.find('[data-test="restore-submit"]').trigger('click')
     await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: 4000 })
     expect(wrapper.find('[data-test="restore-submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-test="restore-reset"]').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 
