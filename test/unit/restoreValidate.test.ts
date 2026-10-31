@@ -1,7 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { EXPORT_FORMAT, EXPORT_VERSION, accountTables } from '../../server/utils/export/account'
 import {
-  RESTORE_MAX_BYTES,
   parseRestoreFile,
   readRestoreFile,
   summarizeRestoreFile
@@ -62,9 +61,27 @@ describe('parseRestoreFile', () => {
     ['a scalar table row', { tables: { ...fullTables, foods: [4] } }, 'This export is incomplete'],
     ['a null reference row', { reference: { ...fullReference, foods: [null] } }, 'This export is incomplete'],
     ['an array reference row', { reference: { ...fullReference, foods: [[]] } }, 'This export is incomplete'],
-    ['an unread reference row', { reference: { ...fullReference, extra: ['x'] } }, 'This export is incomplete']
+    ['an unread reference row', { reference: { ...fullReference, extra: ['x'] } }, 'This export is incomplete'],
+    ['a NUL in a table value', { tables: { ...fullTables, foods: [{ name: 'a\0b' }] } }, 'This export is incomplete'],
+    ['a NUL in a table key', { tables: { ...fullTables, foods: [{ 'a\0b': 1 }] } }, 'This export is incomplete'],
+    [
+      'a NUL nested in a JSON column',
+      { tables: { ...fullTables, diary_entries: [{ ingredientSnapshot: [{ name: ['a\0b'] }] }] } },
+      'This export is incomplete'
+    ],
+    [
+      'a NUL in a reference value',
+      { reference: { ...fullReference, foods: [{ name: '\0' }] } },
+      'This export is incomplete'
+    ],
+    ['a NUL in the export date', { exportedAt: '2026\0' }, 'This export is incomplete']
   ])('refuses %s', (_name, patch, message) => {
     expect(() => parseRestoreFile({ ...validFile, ...patch })).toThrow(message)
+  })
+
+  it('keeps a note that spells out a backslash-u0000 as text', () => {
+    const file = { ...validFile, tables: { ...fullTables, day_notes: [{ body: 'see \\u0000 here' }] } }
+    expect(parseRestoreFile(file).tables.day_notes).toHaveLength(1)
   })
 
   it.each(referenceNames)('refuses a file whose reference lacks %s', (name) => {
@@ -96,24 +113,8 @@ describe('readRestoreFile', () => {
   const eventWith = (body: string, headers: Record<string, string>) =>
     ({ node: { req: { headers, method: 'POST', body } }, method: 'POST', headers: new Headers(headers) }) as never
 
-  it('refuses a declared length over the cap with a 413, before reading the body', async () => {
-    const req = { headers: { 'content-length': String(RESTORE_MAX_BYTES + 1) }, method: 'POST' }
-    const read = vi.fn()
-    Object.defineProperty(req, 'body', { get: read })
-    const event = { node: { req }, method: 'POST', headers: new Headers(req.headers) } as never
-    await expect(readRestoreFile(event)).rejects.toMatchObject({ statusCode: 413 })
-    expect(read).not.toHaveBeenCalled()
-  })
-
-  it('reads a body with no declared length', async () => {
-    const file = await readRestoreFile(eventWith(JSON.stringify(validFile), {}))
-    expect(file.exportedAt).toBe(validFile.exportedAt)
-  })
-
-  it('reads a body at exactly the cap', async () => {
-    const file = await readRestoreFile(
-      eventWith(JSON.stringify(validFile), { 'content-length': String(RESTORE_MAX_BYTES) })
-    )
+  it('reads and validates the body whatever length it declares', async () => {
+    const file = await readRestoreFile(eventWith(JSON.stringify(validFile), { 'content-length': '999999999' }))
     expect(file.exportedAt).toBe(validFile.exportedAt)
   })
 

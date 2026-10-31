@@ -57,6 +57,12 @@ describe('transformRow', () => {
     )
   })
 
+  it('names the table and column but never the file value', () => {
+    expect(() => transformRow(spec('workout_sets'), { id: 1, entryId: 'private' }, new Map(), 77)).toThrow(
+      /^workout_sets\.entryId points at a workout_entries row not in this file$/
+    )
+  })
+
   it('fails on a food source the map lacks, and leaves a null source null', () => {
     const row = { id: 1, userId: 1, sourceId: 999, forkedFromFoodId: null, name: 'Oats' }
     expect(() => transformRow(spec('foods'), row, maps({ food_sources: [] }), 77)).toThrow(/foods\.sourceId/)

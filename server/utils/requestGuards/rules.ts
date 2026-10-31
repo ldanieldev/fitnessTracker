@@ -1,4 +1,4 @@
-import { RESTORE_MAX_BYTES } from '../restore/validate'
+import { RESTORE_MAX_BYTES } from '../restore/limits'
 import { FITNOTES_MAX_BYTES } from '../workouts/fitnotes/input'
 
 const MIB = 1024 * 1024

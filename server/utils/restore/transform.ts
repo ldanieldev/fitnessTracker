@@ -21,7 +21,7 @@ export function transformRow(spec: RestoreTable, row: Row, maps: IdMaps, userId:
     if (!isSet(value)) continue
     const mapped = maps.get(target)?.get(value as number)
     if (mapped === undefined) {
-      throw new RestoreRowError(`${spec.name}.${column} points at ${target} ${value}, not in this file`, spec.name)
+      throw new RestoreRowError(`${spec.name}.${column} points at a ${target} row not in this file`, spec.name)
     }
     out[column] = mapped
   }

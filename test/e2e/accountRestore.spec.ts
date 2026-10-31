@@ -1,9 +1,10 @@
+import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import { sql } from 'drizzle-orm'
 import { expect, test } from '@nuxt/test-utils/playwright'
 import { withAdminDb } from './adminDb'
 import { apiFetch, makeUser, registerViaApi, tokenFetch, uniquePrefix } from './helpers'
-import { RESTORE_MAX_BYTES } from '../../server/utils/restore/validate'
+import { RESTORE_MAX_BYTES } from '../../server/utils/restore/limits'
 
 interface AccountExport {
   format: string
@@ -87,6 +88,12 @@ test('preview summarizes a real export and refuses every bad file with a 400', a
     ['null range', { ...file, range: null }, 'This export covers a date range, so it can\'t restore a whole account'],
     ['missing table', { ...file, tables: partialTables }, 'This export is incomplete'],
     ['missing reference', { ...file, reference: partialReference }, 'This export is incomplete'],
+    ['no users row', { ...file, tables: { ...file.tables, users: [] } }, 'This export is incomplete'],
+    [
+      'two users rows',
+      { ...file, tables: { ...file.tables, users: [...file.tables.users!, ...file.tables.users!] } },
+      'This export is incomplete'
+    ],
     ['bad row', { ...file, tables: { ...file.tables, foods: [null] } }, 'This export is incomplete'],
     [
       'unknown table',
@@ -237,11 +244,27 @@ test('a damaged file fails the job with its message and leaves the account alone
 
   expect((await job(page, queued.json.jobId)).json).toMatchObject({
     status: 'failed',
-    error: 'food_servings.foodId points at foods 99999999, not in this file',
+    error: 'food_servings.foodId points at a foods row not in this file',
     result: null
   })
   expect(await storedPayload(queued.json.jobId)).toEqual({})
   expect((await exportFile(page)).tables.day_notes!.map((n) => n.body)).toEqual(['still here'])
+})
+
+test('a row error stores no file value, and a NUL in the file is refused up front', async ({ page, goto }) => {
+  await signIn(page, goto)
+  const file = await exportFile(page)
+  const damaged = { ...file, tables: { ...file.tables, food_servings: [{ id: 1, foodId: 'private' }] } }
+  const queued = await queue(page, damaged)
+  expect((await runJob(page, queued.json.jobId)).ok).toBe(false)
+  expect((await job(page, queued.json.jobId)).json.error).toBe(
+    'food_servings.foodId points at a foods row not in this file'
+  )
+
+  const withNul = { ...file, tables: { ...file.tables, day_notes: [{ id: 1, body: 'a\0b' }] } }
+  const preview = await apiFetch(page, 'POST', '/api/settings/restore/preview', withNul)
+  expect(preview.status).toBe(400)
+  expect((await queue(page, withNul)).status).toBe(400)
 })
 
 test('a database refusal stores the generic message, not the row', async ({ page, goto }) => {
@@ -277,6 +300,75 @@ test('a job refuses to start while another of any source is running, and a stale
   await insertRunning(sql`interval '1 minute'`)
   expect((await runJob(page, second.json.jobId)).ok).toBe(false)
   expect((await job(page, second.json.jobId)).json).toMatchObject({
+    status: 'failed',
+    error: 'Another import or restore is still running; try again when it finishes'
+  })
+})
+
+async function insertRestore(userId: number, status: string, age: ReturnType<typeof sql>) {
+  await withAdminDb((db) =>
+    db.execute(sql`insert into app.import_jobs (user_id, source, status, file_count, payload, updated_at)
+      values (${userId}, 'restore', ${status}, 1, '{}', now() - ${age})`)
+  )
+}
+
+const IMPORT_REFUSED = 'A restore is running; try this import again when it finishes'
+const FITNOTES_CSV = readFileSync(new URL('../fixtures/fitnotes/sample.csv', import.meta.url), 'utf8')
+const MYMACROS_FILE = {
+  name: '2026-09-04.txt',
+  text: readFileSync(new URL('../fixtures/mymacros/2026-09-04.txt', import.meta.url), 'utf8')
+}
+
+for (const status of ['queued', 'running']) {
+  test(`a FitNotes job is refused while a restore is ${status}, and a stale restore does not block`, async ({
+    page,
+    goto
+  }) => {
+    const userId = await signIn(page, goto)
+    const post = () => apiFetch<{ jobId: number }>(page, 'POST', '/api/workouts/import/fitnotes', { csv: FITNOTES_CSV })
+    const run = (jobId: number) => apiFetch(page, 'POST', '/api/workouts/_test/run-fitnotes-import', { jobId })
+
+    await insertRestore(userId, status, sql`interval '1 minute'`)
+    const refused = (await post()).json.jobId
+    expect((await run(refused)).ok).toBe(false)
+    const row = await apiFetch(page, 'GET', `/api/workouts/import/fitnotes/${refused}`)
+    expect(row.json).toMatchObject({ status: 'failed', error: IMPORT_REFUSED })
+    expect(await storedPayload(refused)).toEqual({})
+
+    await setJobs(userId, sql`updated_at = now() - interval '2 hours'`)
+    expect((await run((await post()).json.jobId)).status).toBe(200)
+  })
+
+  test(`a My Macros job is refused while a restore is ${status}, and a stale restore does not block`, async ({
+    page,
+    goto
+  }) => {
+    const userId = await signIn(page, goto)
+    const post = () =>
+      apiFetch<{ jobId: number }>(page, 'POST', '/api/nutrition/_test/import-job', { files: [MYMACROS_FILE] })
+    const run = (jobId: number) => apiFetch(page, 'POST', '/api/nutrition/_test/run-import', { jobId })
+
+    await insertRestore(userId, status, sql`interval '1 minute'`)
+    const refused = (await post()).json.jobId
+    expect((await run(refused)).ok).toBe(false)
+    const row = await apiFetch(page, 'GET', `/api/nutrition/import/mymacros/${refused}`)
+    expect(row.json).toMatchObject({ status: 'failed', error: IMPORT_REFUSED })
+    expect(await storedPayload(refused)).toEqual({})
+
+    await setJobs(userId, sql`updated_at = now() - interval '2 hours'`)
+    expect((await run((await post()).json.jobId)).status).toBe(200)
+  })
+}
+
+test('a restore refuses to start while a FitNotes import is running', async ({ page, goto }) => {
+  const userId = await signIn(page, goto)
+  const queued = await queue(page, await exportFile(page))
+  await withAdminDb((db) =>
+    db.execute(sql`insert into app.import_jobs (user_id, source, status, file_count, payload)
+      values (${userId}, 'fitnotes', 'running', 1, '{}')`)
+  )
+  expect((await runJob(page, queued.json.jobId)).ok).toBe(false)
+  expect((await job(page, queued.json.jobId)).json).toMatchObject({
     status: 'failed',
     error: 'Another import or restore is still running; try again when it finishes'
   })

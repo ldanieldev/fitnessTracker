@@ -40,6 +40,30 @@ beforeEach(() => {
   results.length = 0
 })
 
+describe('claimRefusal', () => {
+  it.each([
+    ['restore', [], null],
+    ['restore', [{ source: 'mymacros', status: 'running' }], 'busy'],
+    ['restore', [{ source: 'fitnotes', status: 'running' }], 'busy'],
+    ['restore', [{ source: 'restore', status: 'running' }], 'busy'],
+    ['restore', [{ source: 'fitnotes', status: 'queued' }], null],
+    ['fitnotes', [], null],
+    ['fitnotes', [{ source: 'fitnotes', status: 'running' }], 'busy'],
+    ['fitnotes', [{ source: 'fitnotes', status: 'queued' }], null],
+    ['fitnotes', [{ source: 'mymacros', status: 'running' }], null],
+    ['fitnotes', [{ source: 'restore', status: 'queued' }], 'restoring'],
+    ['fitnotes', [{ source: 'restore', status: 'running' }], 'restoring'],
+    ['mymacros', [], null],
+    ['mymacros', [{ source: 'mymacros', status: 'running' }], null],
+    ['mymacros', [{ source: 'fitnotes', status: 'running' }], null],
+    ['mymacros', [{ source: 'restore', status: 'queued' }], 'restoring'],
+    ['mymacros', [{ source: 'restore', status: 'running' }], 'restoring']
+  ] as const)('%s with %j refuses with %s', async (source, others, refusal) => {
+    const { claimRefusal } = await import('../../server/utils/importClaim')
+    expect(claimRefusal(source, [...others])).toBe(refusal)
+  })
+})
+
 describe('runMyMacrosImport', () => {
   it('refuses a job that is not queued for that user without touching anything else', async () => {
     const { runMyMacrosImport } = await import('../../server/utils/nutrition/mymacros/run')
@@ -47,8 +71,16 @@ describe('runMyMacrosImport', () => {
     await expect(runMyMacrosImport(fakeDb as never, 42, 7)).rejects.toThrow(
       'Import job 42 is not a queued My Macros+ import for user 7'
     )
-    expect(ops).toEqual(['update'])
-    expect(sets).toEqual([{ status: 'running' }])
+    expect(ops).toEqual(['execute', 'select'])
+    expect(sets).toEqual([])
+  })
+
+  it.each(['queued', 'running'])('marks a queued job failed while a restore is %s', async (status) => {
+    const { runMyMacrosImport } = await import('../../server/utils/nutrition/mymacros/run')
+    results.push([{ status: 'queued' }], [{ source: 'restore', status }])
+    const message = 'A restore is running; try this import again when it finishes'
+    await expect(runMyMacrosImport(fakeDb as never, 42, 7)).rejects.toThrow(message)
+    expect(sets).toEqual([{ status: 'failed', error: message, payload: {} }])
   })
 })
 
@@ -70,16 +102,31 @@ describe('runFitNotesImport', () => {
 
   it('marks a queued job failed when another import of the same user is running', async () => {
     const { runFitNotesImport } = await import('../../server/utils/workouts/fitnotes/run')
-    results.push([{ id: 42, userId: 7, status: 'queued', payload: {} }], [{ status: 'queued' }], [], [])
+    results.push(
+      [{ id: 42, userId: 7, status: 'queued', payload: {} }],
+      [{ status: 'queued' }],
+      [{ source: 'fitnotes', status: 'running' }]
+    )
     await expect(runFitNotesImport(42, 7)).rejects.toThrow('Another FitNotes import is still running')
-    expect(ops).toEqual(['select', 'execute', 'select', 'update', 'update'])
+    expect(ops).toEqual(['select', 'execute', 'select', 'select', 'update'])
     expect(sets).toEqual([
-      { status: 'running' },
       {
         status: 'failed',
         error: 'Another FitNotes import is still running; try again when it finishes',
         payload: {}
       }
     ])
+  })
+
+  it.each(['queued', 'running'])('marks a queued job failed while a restore is %s', async (status) => {
+    const { runFitNotesImport } = await import('../../server/utils/workouts/fitnotes/run')
+    results.push(
+      [{ id: 42, userId: 7, status: 'queued', payload: {} }],
+      [{ status: 'queued' }],
+      [{ source: 'restore', status }]
+    )
+    const message = 'A restore is running; try this import again when it finishes'
+    await expect(runFitNotesImport(42, 7)).rejects.toThrow(message)
+    expect(sets).toEqual([{ status: 'failed', error: message, payload: {} }])
   })
 })

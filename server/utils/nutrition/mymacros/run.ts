@@ -10,6 +10,7 @@ import {
 } from '~~/server/db/schema'
 import type { ImportResult, ImportWarning } from '~~/shared/types/nutrition'
 import type { RootDbClient } from '../../db'
+import { claimImportJob, IMPORT_REFUSED_BY_RESTORE, refuseImportJob } from '../../importClaim'
 import { isUniqueViolation } from '../../pgError'
 import { createFoodRecord } from '../createFood'
 import { ensureDay } from '../day'
@@ -363,24 +364,16 @@ async function performImport(
 }
 
 export async function runMyMacrosImport(db: RootDbClient, jobId: number, userId: number): Promise<ImportResult> {
-  // Only a queued job is claimable, so a replayed or forged event can never import the same payload twice.
-  const job = await db
-    .update(importJobs)
-    .set({ status: 'running' })
-    .where(
-      and(
-        eq(importJobs.id, jobId),
-        eq(importJobs.userId, userId),
-        eq(importJobs.source, 'mymacros'),
-        eq(importJobs.status, 'queued')
-      )
-    )
-    .returning()
-    .then((r) => r[0])
-  if (!job) {
+  const claim = await claimImportJob(db, jobId, userId, 'mymacros')
+  if (claim.outcome === 'not_queued') {
     logger.warn({ jobId, userId, source: 'mymacros' }, 'import job not claimed: not a queued job for this user')
     throw markReported(new Error(`Import job ${jobId} is not a queued My Macros+ import for user ${userId}`))
   }
+  if (claim.outcome !== 'claimed') {
+    logger.warn({ jobId, userId, source: 'mymacros' }, 'import job refused: a restore is running')
+    return refuseImportJob(db, jobId, IMPORT_REFUSED_BY_RESTORE)
+  }
+  const { job } = claim
 
   const startedAt = Date.now()
   try {

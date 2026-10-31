@@ -1,4 +1,4 @@
-import { createError, getRequestHeader, readBody, type H3Event } from 'h3'
+import { createError, readBody, type H3Event } from 'h3'
 import { EXPORT_FORMAT, EXPORT_VERSION, accountTables } from '~~/server/utils/export/account'
 
 export type Row = Record<string, unknown>
@@ -19,8 +19,6 @@ export interface RestoreSummary {
   foods: number
   measurements: number
 }
-
-export const RESTORE_MAX_BYTES = 50 * 1024 * 1024
 
 const REFERENCE_TABLES = [
   'nutrients',
@@ -49,6 +47,23 @@ function isRowMap(value: unknown): value is Record<string, Row[]> {
   return isObject(value) && Object.values(value).every((rows) => Array.isArray(rows) && rows.every(isObject))
 }
 
+// Iterative: a hand-built file can nest deeper than the call stack, and jsonb would refuse a NUL at insert with a 500.
+function holdsNul(root: unknown): boolean {
+  const pending = [root]
+  while (pending.length) {
+    const value = pending.pop()
+    if (typeof value === 'string') {
+      if (value.includes('\0')) return true
+    } else if (typeof value === 'object' && value !== null) {
+      for (const key in value) {
+        if (key.includes('\0')) return true
+        pending.push((value as Record<string, unknown>)[key])
+      }
+    }
+  }
+  return false
+}
+
 export function parseRestoreFile(input: unknown): RestoreFile {
   if (!isObject(input) || input.format !== EXPORT_FORMAT) refuse('This isn\'t a My Fitness Journal export')
   if (typeof input.version !== 'number' || input.version < EXPORT_VERSION) {
@@ -68,15 +83,12 @@ export function parseRestoreFile(input: unknown): RestoreFile {
     refuse('This export doesn\'t match this version of the app')
   }
   if (tables.users!.length !== 1) refuse('This export is incomplete')
+  if (holdsNul([input.exportedAt, tables, reference])) refuse('This export is incomplete')
 
   return { format: input.format, version: input.version, exportedAt: input.exportedAt, tables, reference }
 }
 
-/** Reads the upload. An over-long declared length is refused before the body is touched. */
 export async function readRestoreFile(event: H3Event): Promise<RestoreFile> {
-  if (Number(getRequestHeader(event, 'content-length')) > RESTORE_MAX_BYTES) {
-    throw createError({ statusCode: 413, statusMessage: 'This export is larger than 50 MB' })
-  }
   return parseRestoreFile(await readBody(event))
 }
 

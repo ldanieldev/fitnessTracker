@@ -95,7 +95,7 @@ beforeAll(async () => {
 const restored = { rows: 3, exercisesCreated: 0, foodsCreated: 1, snapshotItemsDropped: 0 }
 
 function queuedJob() {
-  results.push([{ id: 42, userId: 7, payload }], [{ status: 'queued' }], [{ id: 42 }])
+  results.push([{ id: 42 }], [{ status: 'queued' }], [], [{ id: 42, userId: 7, payload }])
 }
 
 function queryError() {
@@ -137,6 +137,7 @@ describe('runRestore', () => {
       'begin',
       'tx.lock',
       'tx.select',
+      'tx.select',
       'tx.update',
       'commit',
       'begin',
@@ -156,17 +157,16 @@ describe('runRestore', () => {
   })
 
   it.each(['running', 'done', 'failed'])('refuses a %s job and leaves its status alone', async (status) => {
-    results.push([{ id: 42, userId: 7, payload: {} }], [{ status }])
+    results.push([{ id: 42 }], [{ status }])
     await expect(run()).rejects.toThrow('Restore job 42 is not queued')
     expect(sets).toEqual([])
     expect(applyRestore).not.toHaveBeenCalled()
   })
 
-  it('marks a queued job failed without touching data while another job of any source is running', async () => {
-    results.push([{ id: 42, userId: 7, payload }], [{ status: 'queued' }], [])
+  it.each(['mymacros', 'fitnotes', 'restore'])('fails a queued job untouched while a %s job runs', async (source) => {
+    results.push([{ id: 42 }], [{ status: 'queued' }], [{ source, status: 'running' }])
     await expect(run()).rejects.toThrow('Another import or restore is still running')
     expect(sets).toEqual([
-      { status: 'running' },
       { status: 'failed', error: 'Another import or restore is still running; try again when it finishes', payload: {} }
     ])
     expect(applyRestore).not.toHaveBeenCalled()
@@ -175,7 +175,7 @@ describe('runRestore', () => {
 
   it('passes a row-level message through to the job', async () => {
     const { RestoreRowError } = await import('../../server/utils/restore/rowError')
-    const message = 'workout_sets.entryId points at workout_entries 9, not in this file'
+    const message = 'workout_sets.entryId points at a workout_entries row not in this file'
     applyRestore.mockRejectedValue(new RestoreRowError(message, 'workout_sets'))
     queuedJob()
     await expect(run()).rejects.toThrow()
@@ -192,6 +192,7 @@ describe('runRestore', () => {
     const thrown = (await run().catch((err: unknown) => err)) as Error
 
     expect(sets.at(-1)).toEqual({ status: 'failed', error: 'The restore failed', payload: {} })
+    expect(JSON.stringify(sets)).not.toContain(ROW_VALUE)
     expect(wasReported(thrown)).toBe(true)
     const [fields, message] = log.error.mock.calls[0]!
     expect(message).toBe('import job failed')
@@ -213,6 +214,31 @@ describe('runRestore', () => {
     expect(thrown.message).toContain('nutrients')
   })
 
+  it('stores a row error from a real file value without that value', async () => {
+    const { transformRow } = await import('../../server/utils/restore/transform')
+    const { RESTORE_TABLES } = await import('../../server/utils/restore/tables')
+    const spec = RESTORE_TABLES.find((table) => table.name === 'food_servings')!
+    applyRestore.mockImplementation(async () => transformRow(spec, { id: 1, foodId: ROW_VALUE }, new Map(), 7))
+    queuedJob()
+    await expect(run()).rejects.toThrow()
+    expect(sets.at(-1)).toEqual({
+      status: 'failed',
+      error: 'food_servings.foodId points at a foods row not in this file',
+      payload: {}
+    })
+  })
+
+  it('drops the frames of a wrapped error with no SQLSTATE, since its text can hold a line like a frame', async () => {
+    const multiLine = Object.assign(new Error(`Failed query: insert\nparams: x\n    at ${ROW_VALUE}`), {
+      cause: new Error('connection lost')
+    })
+    multiLine.stack = multiLine.message
+    applyRestore.mockRejectedValue(multiLine)
+    queuedJob()
+    const thrown = (await run().catch((err: unknown) => err)) as Error
+    expect(`${thrown.message}\n${thrown.stack}`).not.toContain(ROW_VALUE)
+  })
+
   it('stores a generic message for a programming error and keeps its frames', async () => {
     applyRestore.mockRejectedValue(new TypeError('boom'))
     queuedJob()
@@ -223,7 +249,7 @@ describe('runRestore', () => {
   })
 
   it('fails a queued job whose stored payload no longer parses, before opening the transaction', async () => {
-    results.push([{ id: 42, userId: 7, payload: {} }], [{ status: 'queued' }], [{ id: 42 }])
+    results.push([{ id: 42 }], [{ status: 'queued' }], [], [{ id: 42, userId: 7, payload: {} }])
     await expect(run()).rejects.toThrow()
     expect(sets.at(-1)).toEqual({ status: 'failed', error: 'The restore failed', payload: {} })
     expect(applyRestore).not.toHaveBeenCalled()

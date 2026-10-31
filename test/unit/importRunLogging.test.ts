@@ -24,12 +24,31 @@ function update() {
   return chain
 }
 
-const fakeDb = { update }
+const selects: unknown[][] = []
+
+function select() {
+  const chain = {
+    from: () => chain,
+    where: () => chain,
+    then<A>(onfulfilled?: (value: unknown[]) => A) {
+      return Promise.resolve(selects.shift() ?? []).then(onfulfilled)
+    }
+  }
+  return chain
+}
+
+const fakeDb = {
+  update,
+  select,
+  execute: async () => {},
+  transaction: async (run: (tx: unknown) => Promise<unknown>) => run(fakeDb)
+}
 
 beforeEach(() => {
   vi.clearAllMocks()
   order.length = 0
   updates.length = 0
+  selects.length = 0
   log.error.mockImplementation(() => order.push('log.error'))
 })
 
@@ -37,6 +56,7 @@ describe('runMyMacrosImport failure logging', () => {
   it('logs the failure before the status update and rethrows the original error when that update fails', async () => {
     const { runMyMacrosImport } = await import('../../server/utils/nutrition/mymacros/run')
     const { wasReported } = await import('../../server/utils/inngest/reported')
+    selects.push([{ status: 'queued' }], [])
     updates.push(
       async () => [{ id: 42, userId: 7, payload: null }],
       async () => {
@@ -59,7 +79,6 @@ describe('runMyMacrosImport failure logging', () => {
   it('warns and marks the error reported when the job cannot be claimed', async () => {
     const { runMyMacrosImport } = await import('../../server/utils/nutrition/mymacros/run')
     const { wasReported } = await import('../../server/utils/inngest/reported')
-    updates.push(async () => [])
 
     const thrown = await runMyMacrosImport(fakeDb as never, 42, 7).catch((err: unknown) => err)
 

@@ -1,10 +1,10 @@
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { importJobs } from '~~/server/db/schema'
 import { db } from '~~/server/utils/db'
+import { claimImportJob, refuseImportJob } from '~~/server/utils/importClaim'
 import { markReported } from '~~/server/utils/inngest/reported'
 import { logger } from '~~/server/utils/logger'
 import { applyRestore, type RestoreResult } from '~~/server/utils/restore/apply'
-import { RESTORE_LOCK } from '~~/server/utils/restore/queue'
 import { RestoreRowError } from '~~/server/utils/restore/rowError'
 import { parseRestoreFile } from '~~/server/utils/restore/validate'
 import { rebuildUserRollups } from '~~/server/utils/workouts/rollups'
@@ -24,8 +24,8 @@ function withoutRowValues(err: unknown): Error {
   const fields = PG_FIELDS.flatMap((field) => (details[field] ? [`${field}=${details[field]}`] : []))
   if (err instanceof RestoreRowError) fields.push(`table=${err.table}`)
   const safe = new Error(['Restore failed:', source.name, ...fields].join(' '))
-  // A query error's "params:" text can hold a line that looks like a frame, and its frames are all driver internals.
-  const frames = details.code ? [] : (source.stack ?? '').split('\n').filter((line) => /^\s+at /.test(line))
+  // A wrapped error is a query error: its "params:" text can hold a line that looks like a frame.
+  const frames = source.cause ? [] : (source.stack ?? '').split('\n').filter((line) => /^\s+at /.test(line))
   safe.stack = [safe.message, ...frames].join('\n')
   return safe
 }
@@ -48,7 +48,7 @@ async function rebuildAfterRestore(jobId: number, userId: number, result: Restor
 
 export async function runRestore(jobId: number, userId: number): Promise<RestoreJobResult> {
   const job = await db
-    .select()
+    .select({ id: importJobs.id })
     .from(importJobs)
     .where(and(eq(importJobs.id, jobId), eq(importJobs.userId, userId), eq(importJobs.source, 'restore')))
     .then((r) => r[0])
@@ -57,44 +57,21 @@ export async function runRestore(jobId: number, userId: number): Promise<Restore
     throw markReported(new Error(`Restore job ${jobId} not found for user ${userId}`))
   }
 
-  // The lock ends with this transaction, so the committed `running` row is what guards the long transaction below.
-  const claim = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(${RESTORE_LOCK}, ${userId})`)
-    const status = await tx
-      .select({ status: importJobs.status })
-      .from(importJobs)
-      .where(eq(importJobs.id, jobId))
-      .then((r) => r[0]?.status)
-    if (status !== 'queued') return 'not_queued' as const
-    const rows = await tx
-      .update(importJobs)
-      .set({ status: 'running' })
-      .where(
-        and(
-          eq(importJobs.id, jobId),
-          sql`not exists (select 1 from ${importJobs} other where other.user_id = ${userId}
-            and other.status = 'running' and other.id <> ${jobId}
-            and other.updated_at > now() - interval '1 hour')`
-        )
-      )
-      .returning({ id: importJobs.id })
-    return rows.length ? ('claimed' as const) : ('busy' as const)
-  })
-  if (claim === 'not_queued') {
+  // The lock ends with the claim's transaction, so the committed `running` row guards the long transaction below.
+  const claim = await claimImportJob(db, jobId, userId, 'restore')
+  if (claim.outcome === 'not_queued') {
     logger.info({ jobId, userId, source: 'restore' }, 'import job not run: no longer queued')
     throw markReported(new Error(`Restore job ${jobId} is not queued`))
   }
-  if (claim === 'busy') {
+  if (claim.outcome !== 'claimed') {
     logger.warn({ jobId, userId, source: 'restore' }, 'import job refused: another job is running')
-    const error = 'Another import or restore is still running; try again when it finishes'
-    await db.update(importJobs).set({ status: 'failed', error, payload: {} }).where(eq(importJobs.id, jobId))
-    throw markReported(new Error(error))
+    return refuseImportJob(db, jobId, 'Another import or restore is still running; try again when it finishes')
   }
 
   const startedAt = Date.now()
   let result: RestoreResult
   try {
-    const file = parseRestoreFile(job.payload)
+    const file = parseRestoreFile(claim.job.payload)
     result = await db.transaction(async (tx) => {
       const applied = await applyRestore(tx, userId, file)
       await tx
