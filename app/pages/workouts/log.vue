@@ -37,6 +37,24 @@ watch(error, (value) => {
 
 const loading = computed(() => status.value === 'pending' && !session.value)
 
+// A cookie, not localStorage, so the server paints cards collapsed instead of them jumping shut after hydration.
+const collapsedCookie = useCookie<number[] | null>('workout-collapsed', { maxAge: 60 * 60 * 24, sameSite: 'lax' })
+const collapsedIds = computed({
+  get: () => (Array.isArray(collapsedCookie.value) ? collapsedCookie.value : []),
+  set: (ids) => {
+    collapsedCookie.value = ids.length ? ids : null
+  }
+})
+
+// A workout can also end from the sessions pages or another device, so this watches the result, not the buttons.
+watch(
+  [status, session],
+  () => {
+    if (status.value === 'success' && (!session.value || session.value.endedAt)) collapsedCookie.value = null
+  },
+  { immediate: true }
+)
+
 const {
   data: routineList,
   status: routineStatus,
@@ -306,6 +324,7 @@ function useWeight(entryId: number, weight: number) {
       <WorkoutSessionEditor
         v-else
         v-model:session="session"
+        v-model:collapsed-ids="collapsedIds"
         plate-button
         :preset-weights="presetWeights"
         class="mx-auto w-full max-w-3xl pb-4"

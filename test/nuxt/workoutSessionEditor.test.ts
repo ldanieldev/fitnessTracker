@@ -63,6 +63,25 @@ async function logFirstSet(before: WorkoutSession, after: WorkoutSession) {
 }
 
 describe('WorkoutSessionEditor', () => {
+  it('opens with the given exercises collapsed', async () => {
+    const wrapper = await mountSuspended(WorkoutSessionEditor, {
+      props: { session: session([entry(1, null), entry(2, null)]), collapsedIds: [1] }
+    })
+    expect(wrapper.find('[data-test="entry-collapse-1"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('[data-test="entry-collapse-2"]').attributes('aria-expanded')).toBe('true')
+  })
+
+  it('reports only the current session\'s collapsed exercises', async () => {
+    const wrapper = await mountSuspended(WorkoutSessionEditor, {
+      props: { session: session([entry(1, null), entry(2, null)]), collapsedIds: [99] }
+    })
+    await wrapper.find('[data-test="entry-collapse-2"]').trigger('click')
+    await flushPromises()
+    await wrapper.find('[data-test="entry-collapse-2"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('update:collapsedIds')).toEqual([[[2]], [[]]])
+  })
+
   it('after a superset set, collapses the logged card, opens the partner and scrolls to it', async () => {
     const after = session([entry(1, 1, [logged]), entry(2, 1)])
     const { wrapper, scroll } = await logFirstSet(session([entry(1, 1), entry(2, 1)]), after)

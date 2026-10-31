@@ -15,6 +15,8 @@ const props = defineProps<{
   presetWeights?: Record<number, { weight: number; seq: number }>
 }>()
 
+const collapsedIds = defineModel<number[]>('collapsedIds', { default: () => [] })
+
 const emit = defineEmits<{
   'update:session': [session: WorkoutSession]
   setLogged: [entryId: number, flow: SetFlow]
@@ -79,7 +81,10 @@ function moveEntry(entry: WorkoutEntry, direction: -1 | 1) {
   )
 }
 
-const collapsed = reactive<Record<number, boolean>>({})
+const collapsed = reactive<Record<number, boolean>>(Object.fromEntries(collapsedIds.value.map((id) => [id, true])))
+watch(collapsed, () => {
+  collapsedIds.value = props.session.entries.filter((entry) => collapsed[entry.id]).map((entry) => entry.id)
+})
 const orderItems = computed(() =>
   props.session.entries.map((entry) => ({ id: entry.id, supersetGroup: entry.supersetGroup }))
 )

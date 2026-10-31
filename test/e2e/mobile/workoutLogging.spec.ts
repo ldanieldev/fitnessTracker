@@ -22,8 +22,14 @@ test('phone: start a workout, log sets, set a record, edit, collapse, end, copy 
   await goto('/', { waitUntil: 'hydration' })
   await registerViaApi(page, makeUser())
   const name = uniquePrefix('Phone Day ')
+  const collapseCookie = async () =>
+    (await page.context().cookies()).find((cookie) => cookie.name === 'workout-collapsed')
 
+  await page.evaluate(() => {
+    document.cookie = 'workout-collapsed=oops; path=/'
+  })
   await goto('/workouts/log', { waitUntil: 'hydration' })
+  await expect.poll(collapseCookie).toBeUndefined()
   await page.locator('[data-test="start-empty"]').click()
   await page.locator('[data-test="session-name"]').fill(name)
   await page.locator('[data-test="session-name"]').blur()
@@ -68,11 +74,24 @@ test('phone: start a workout, log sets, set a record, edit, collapse, end, copy 
   )
   await page.locator(`[data-test="entry-collapse-${cardId}"]`).click()
   await expect(page.locator('[data-test="set-form"]')).toBeHidden()
+  // The first paint has to be right too, or the card jumps shut under a thumb reaching for it.
+  const ssrExpanded = await page.evaluate(async (selector) => {
+    const html = await fetch('/workouts/log').then((res) => res.text())
+    return new DOMParser().parseFromString(html, 'text/html').querySelector(selector)?.getAttribute('aria-expanded')
+  }, `[data-test="entry-collapse-${cardId}"]`)
+  expect(ssrExpanded).toBe('false')
+  await page.reload()
+  await expect(page.locator(`[data-test="entry-collapse-${cardId}"]`)).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.locator('[data-test="set-form"]')).toBeHidden()
   await page.locator(`[data-test="entry-collapse-${cardId}"]`).click()
   await expect(page.locator('[data-test="set-form"]')).toBeVisible()
+  await expect.poll(collapseCookie).toBeUndefined()
 
+  await page.locator(`[data-test="entry-collapse-${cardId}"]`).click()
+  await expect.poll(collapseCookie).toBeDefined()
   await page.locator('[data-test="session-finish"]').click()
   await expect(page.locator('[data-test="start-empty"]')).toBeVisible()
+  await expect.poll(collapseCookie).toBeUndefined()
 
   await goto('/workouts/sessions?view=list', { waitUntil: 'hydration' })
   const row = page.locator('[data-test="session-row"]').filter({ hasText: name })
