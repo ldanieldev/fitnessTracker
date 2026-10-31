@@ -102,7 +102,7 @@ export const RESTORE_TABLES: RestoreTable[] = [
     name: 'foods',
     table: foods,
     ownerColumn: 'createdByUserId',
-    optionalRefs: { sourceId: 'food_sources' },
+    refs: { sourceId: 'food_sources' },
     deferredRefs: { forkedFromFoodId: 'foods' }
   },
   { name: 'food_servings', table: foodServings, refs: { foodId: 'foods' } },

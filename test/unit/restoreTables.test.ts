@@ -102,8 +102,12 @@ describe('RESTORE_TABLES', () => {
     expect(deferred.sort()).toEqual(['foods', 'routines'])
   })
 
+  it('fails the job on a food source the map lacks', () => {
+    expect(spec('foods').refs).toEqual({ sourceId: 'food_sources' })
+  })
+
   it('treats the agreed references as optional', () => {
-    expect(spec('foods').optionalRefs).toEqual({ sourceId: 'food_sources' })
+    expect(spec('foods').optionalRefs).toBeUndefined()
     expect(spec('user_program_enrollments').optionalRefs).toEqual({ currentPhaseId: 'program_phases' })
     expect(spec('workout_sessions').optionalRefs).toEqual({
       routineDayId: 'workout_templates',

@@ -10,7 +10,7 @@ export const importJobs = appSchema.table(
     userId: integer('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    source: varchar('source', { enum: ['mymacros', 'fitnotes'] }).notNull(),
+    source: varchar('source', { enum: ['mymacros', 'fitnotes', 'restore'] }).notNull(),
     status: varchar('status', { enum: ['queued', 'running', 'done', 'failed'] })
       .notNull()
       .default('queued'),

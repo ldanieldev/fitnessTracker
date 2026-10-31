@@ -1,5 +1,6 @@
 import { getTableColumns, is } from 'drizzle-orm'
 import { PgTimestamp, type PgTable } from 'drizzle-orm/pg-core'
+import { RestoreRowError } from '~~/server/utils/restore/rowError'
 import type { RestoreTable } from '~~/server/utils/restore/tables'
 import type { Row } from '~~/server/utils/restore/validate'
 
@@ -19,7 +20,9 @@ export function transformRow(spec: RestoreTable, row: Row, maps: IdMaps, userId:
     const value = row[column]
     if (!isSet(value)) continue
     const mapped = maps.get(target)?.get(value as number)
-    if (mapped === undefined) throw new Error(`${spec.name}.${column} points at ${target} ${value}, not in this file`)
+    if (mapped === undefined) {
+      throw new RestoreRowError(`${spec.name}.${column} points at ${target} ${value}, not in this file`, spec.name)
+    }
     out[column] = mapped
   }
   for (const [column, target] of Object.entries(spec.optionalRefs ?? {})) {

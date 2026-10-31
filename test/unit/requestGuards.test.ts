@@ -6,6 +6,7 @@ import {
   DEFAULT_BODY_LIMIT,
   pathOnly
 } from '../../server/utils/requestGuards/rules'
+import { RESTORE_MAX_BYTES } from '../../server/utils/restore/validate'
 import { FITNOTES_MAX_BYTES } from '../../server/utils/workouts/fitnotes/input'
 
 describe('pathOnly', () => {
@@ -28,10 +29,13 @@ describe('bodyLimitFor', () => {
     expect(bodyLimitFor('/api/nutrition/import/mymacros')).toBe(3 * 1024 * 1024)
     expect(bodyLimitFor('/api/workouts/programs/import')).toBe(4 * 1024 * 1024)
     expect(bodyLimitFor('/api/inngest?fnId=a')).toBeGreaterThan(DEFAULT_BODY_LIMIT)
+    expect(bodyLimitFor('/api/settings/restore')).toBe(RESTORE_MAX_BYTES)
+    expect(bodyLimitFor('/api/settings/restore/preview')).toBe(RESTORE_MAX_BYTES)
   })
 
   it('does not extend a larger limit to look-alike paths', () => {
     expect(bodyLimitFor('/api/workouts/import/fitnotes/123')).toBe(DEFAULT_BODY_LIMIT)
+    expect(bodyLimitFor('/api/settings/restore/123')).toBe(DEFAULT_BODY_LIMIT)
   })
 })
 

@@ -57,9 +57,14 @@ describe('transformRow', () => {
     )
   })
 
-  it('turns an unmapped optional ref into null', () => {
+  it('fails on a food source the map lacks, and leaves a null source null', () => {
     const row = { id: 1, userId: 1, sourceId: 999, forkedFromFoodId: null, name: 'Oats' }
-    expect(transformRow(spec('foods'), row, maps({ food_sources: [] }), 77).sourceId).toBeNull()
+    expect(() => transformRow(spec('foods'), row, maps({ food_sources: [] }), 77)).toThrow(/foods\.sourceId/)
+    const local = transformRow(spec('foods'), { ...row, sourceId: null }, maps({ food_sources: [] }), 77)
+    expect(local.sourceId).toBeNull()
+  })
+
+  it('turns an unmapped optional ref into null', () => {
     const prefs = { userId: 1, exerciseId: 5, categoryId: 999 }
     const out = transformRow(spec('exercise_prefs'), prefs, maps({ exercises: [[5, 50]] }), 77)
     expect(out).toEqual({ userId: 77, exerciseId: 50, categoryId: null })

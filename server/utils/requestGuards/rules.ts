@@ -1,3 +1,4 @@
+import { RESTORE_MAX_BYTES } from '../restore/validate'
 import { FITNOTES_MAX_BYTES } from '../workouts/fitnotes/input'
 
 const MIB = 1024 * 1024
@@ -13,6 +14,8 @@ const ROUTE_BODY_LIMITS: Record<string, number> = {
   // 2 MiB of files plus per-part multipart headers for up to 200 files.
   '/api/nutrition/import/mymacros': 3 * MIB,
   '/api/workouts/programs/import': 4 * MIB,
+  '/api/settings/restore': RESTORE_MAX_BYTES,
+  '/api/settings/restore/preview': RESTORE_MAX_BYTES,
   // Inngest posts the run's accumulated step state with each call.
   '/api/inngest': 32 * MIB
 }

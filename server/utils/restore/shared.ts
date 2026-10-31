@@ -1,3 +1,4 @@
+import { RestoreRowError } from '~~/server/utils/restore/rowError'
 import type { Row } from '~~/server/utils/restore/validate'
 
 type Tables = Record<string, Row[]>
@@ -11,7 +12,9 @@ export function matchKeyedRows(fileRows: Row[], dbRows: Row[], key: string, tabl
   for (const row of fileRows) {
     const value = row[key]
     const id = value === null ? undefined : idByKey.get(value)
-    if (id === undefined) throw new Error(`Restore needs ${table} "${value}", which this database doesn't have`)
+    if (id === undefined) {
+      throw new RestoreRowError(`Restore needs ${table} "${value}", which this database doesn't have`, table)
+    }
     ids.set(row.id as number, id)
   }
   return ids

@@ -18,7 +18,7 @@ export default defineEventHandler(async (event) => {
       createdAt: importJobs.createdAt
     })
     .from(importJobs)
-    .where(and(eq(importJobs.id, jobId), eq(importJobs.userId, userId)))
+    .where(and(eq(importJobs.id, jobId), eq(importJobs.userId, userId), eq(importJobs.source, 'mymacros')))
     .then((r) => r[0])
   if (!job) throw createError({ statusCode: 404, statusMessage: 'Import job not found' })
 

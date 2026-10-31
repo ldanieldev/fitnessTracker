@@ -1,15 +1,35 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { EXPORT_FORMAT, EXPORT_VERSION, accountTables } from '../../server/utils/export/account'
-import { parseRestoreFile, summarizeRestoreFile } from '../../server/utils/restore/validate'
+import {
+  RESTORE_MAX_BYTES,
+  parseRestoreFile,
+  readRestoreFile,
+  summarizeRestoreFile
+} from '../../server/utils/restore/validate'
 
 const names = Object.keys(accountTables(0))
 const fullTables = Object.fromEntries(names.map((name) => [name, name === 'users' ? [{ id: 1 }] : []]))
+const referenceNames = [
+  'nutrients',
+  'muscles',
+  'equipment',
+  'food_sources',
+  'exercise_categories',
+  'measurement_types',
+  'exercises',
+  'exercise_muscles',
+  'exercise_equipment',
+  'foods',
+  'food_servings',
+  'food_nutrients'
+]
+const fullReference = Object.fromEntries(referenceNames.map((name) => [name, []]))
 const validFile = {
   format: EXPORT_FORMAT,
   version: EXPORT_VERSION,
   exportedAt: '2026-10-31T10:00:00.000Z',
   tables: fullTables,
-  reference: { nutrients: [] }
+  reference: fullReference
 }
 
 describe('parseRestoreFile', () => {
@@ -26,6 +46,7 @@ describe('parseRestoreFile', () => {
       { range: { from: '2026-01-01', to: null } },
       'This export covers a date range, so it can\'t restore a whole account'
     ],
+    ['a null range', { range: null }, 'This export covers a date range, so it can\'t restore a whole account'],
     ['a missing table', { tables: {} }, 'This export is incomplete'],
     ['a table that is not an array', { tables: { ...fullTables, foods: {} } }, 'This export is incomplete'],
     ['a missing reference block', { reference: undefined }, 'This export is incomplete'],
@@ -35,9 +56,25 @@ describe('parseRestoreFile', () => {
       'This export doesn\'t match this version of the app'
     ],
     ['no users row', { tables: { ...fullTables, users: [] } }, 'This export is incomplete'],
-    ['two users rows', { tables: { ...fullTables, users: [{ id: 1 }, { id: 2 }] } }, 'This export is incomplete']
+    ['two users rows', { tables: { ...fullTables, users: [{ id: 1 }, { id: 2 }] } }, 'This export is incomplete'],
+    ['a null table row', { tables: { ...fullTables, foods: [null] } }, 'This export is incomplete'],
+    ['an array table row', { tables: { ...fullTables, foods: [[]] } }, 'This export is incomplete'],
+    ['a scalar table row', { tables: { ...fullTables, foods: [4] } }, 'This export is incomplete'],
+    ['a null reference row', { reference: { ...fullReference, foods: [null] } }, 'This export is incomplete'],
+    ['an array reference row', { reference: { ...fullReference, foods: [[]] } }, 'This export is incomplete'],
+    ['an unread reference row', { reference: { ...fullReference, extra: ['x'] } }, 'This export is incomplete']
   ])('refuses %s', (_name, patch, message) => {
     expect(() => parseRestoreFile({ ...validFile, ...patch })).toThrow(message)
+  })
+
+  it.each(referenceNames)('refuses a file whose reference lacks %s', (name) => {
+    const { [name]: _dropped, ...reference } = fullReference
+    expect(() => parseRestoreFile({ ...validFile, reference })).toThrow('This export is incomplete')
+  })
+
+  it.each(referenceNames)('refuses a file whose reference %s is not an array', (name) => {
+    const reference = { ...fullReference, [name]: {} }
+    expect(() => parseRestoreFile({ ...validFile, reference })).toThrow('This export is incomplete')
   })
 
   it.each([null, [], 'text', 4])('refuses a non-object input (%j) as the wrong format', (input) => {
@@ -52,6 +89,39 @@ describe('parseRestoreFile', () => {
       return
     }
     throw new Error('did not throw')
+  })
+})
+
+describe('readRestoreFile', () => {
+  const eventWith = (body: string, headers: Record<string, string>) =>
+    ({ node: { req: { headers, method: 'POST', body } }, method: 'POST', headers: new Headers(headers) }) as never
+
+  it('refuses a declared length over the cap with a 413, before reading the body', async () => {
+    const req = { headers: { 'content-length': String(RESTORE_MAX_BYTES + 1) }, method: 'POST' }
+    const read = vi.fn()
+    Object.defineProperty(req, 'body', { get: read })
+    const event = { node: { req }, method: 'POST', headers: new Headers(req.headers) } as never
+    await expect(readRestoreFile(event)).rejects.toMatchObject({ statusCode: 413 })
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('reads a body with no declared length', async () => {
+    const file = await readRestoreFile(eventWith(JSON.stringify(validFile), {}))
+    expect(file.exportedAt).toBe(validFile.exportedAt)
+  })
+
+  it('reads a body at exactly the cap', async () => {
+    const file = await readRestoreFile(
+      eventWith(JSON.stringify(validFile), { 'content-length': String(RESTORE_MAX_BYTES) })
+    )
+    expect(file.exportedAt).toBe(validFile.exportedAt)
+  })
+
+  it('refuses a body that is not JSON as the wrong format', async () => {
+    await expect(readRestoreFile(eventWith('not json', {}))).rejects.toMatchObject({
+      statusCode: 400,
+      statusMessage: 'This isn\'t a My Fitness Journal export'
+    })
   })
 })
 
