@@ -6,7 +6,7 @@ export function useRestTimer() {
   const totalSeconds = ref(60)
   let intervalId: ReturnType<typeof setInterval> | null = null
   let endsAt = 0
-  let completeCallback: (() => void) | null = null
+  let completeCallback: ((lateMs: number) => void) | null = null
 
   const progress = computed(() => {
     if (totalSeconds.value === 0 || remainingSeconds.value === 0) return 0
@@ -36,8 +36,17 @@ export function useRestTimer() {
     if (remainingSeconds.value <= 0) {
       clearTimer()
       isRunning.value = false
-      completeCallback?.()
+      completeCallback?.(Date.now() - endsAt)
     }
+  }
+
+  // A hidden page can't vibrate, so AppFacade alerts natively. It ignores a past `at`, so that case cancels.
+  function syncAlert() {
+    const alert =
+      isRunning.value && endsAt > Date.now()
+        ? { action: 'schedule', at: endsAt, text: 'Rest complete' }
+        : { action: 'cancel' }
+    globalThis.window?.AppFacadeAlerts?.postMessage(JSON.stringify(alert))
   }
 
   function run(seconds: number) {
@@ -46,6 +55,7 @@ export function useRestTimer() {
     remainingSeconds.value = seconds
     isRunning.value = true
     intervalId = setInterval(tick, 1000)
+    syncAlert()
   }
 
   function start(seconds: number) {
@@ -57,6 +67,7 @@ export function useRestTimer() {
     clearTimer()
     isRunning.value = false
     remainingSeconds.value = 0
+    syncAlert()
   }
 
   function reset() {
@@ -65,16 +76,18 @@ export function useRestTimer() {
 
   function adjustTime(delta: number) {
     if (!isRunning.value) return
-    endsAt += delta * 1000
+    // Clamped so running the clock out by hand doesn't read as a late completion.
+    endsAt = Math.max(Date.now(), endsAt + delta * 1000)
     totalSeconds.value = Math.max(0, totalSeconds.value + delta)
     tick()
+    syncAlert()
   }
 
   function setPreset(seconds: number) {
     start(seconds)
   }
 
-  function onComplete(cb: () => void) {
+  function onComplete(cb: (lateMs: number) => void) {
     completeCallback = cb
   }
 

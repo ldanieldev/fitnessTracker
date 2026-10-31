@@ -248,4 +248,141 @@ describe('useRestTimer', () => {
     vi.advanceTimersByTime(5000)
     expect(onComplete).not.toHaveBeenCalled()
   })
+
+  it('reports how late a completion ran', async () => {
+    const { useRestTimer } = await import('../../app/composables/useRestTimer')
+    const timer = useRestTimer()
+    const onComplete = vi.fn()
+    timer.onComplete(onComplete)
+
+    timer.start(10)
+    vi.setSystemTime(Date.now() + 45000)
+    vi.advanceTimersByTime(1000)
+
+    expect(onComplete).toHaveBeenCalledWith(36000)
+  })
+
+  it('does not count an adjustment past zero as a late completion', async () => {
+    const { useRestTimer } = await import('../../app/composables/useRestTimer')
+    const timer = useRestTimer()
+    const onComplete = vi.fn()
+    timer.onComplete(onComplete)
+
+    timer.start(1)
+    timer.adjustTime(-5)
+
+    expect(onComplete).toHaveBeenCalledWith(0)
+  })
+
+  describe('AppFacade background alert', () => {
+    const postMessage = vi.fn()
+    const posted = () => postMessage.mock.calls.map(([message]) => JSON.parse(message))
+    const lastPosted = () => posted().at(-1)
+
+    beforeEach(() => {
+      postMessage.mockClear()
+      vi.stubGlobal('window', { AppFacadeAlerts: { postMessage } })
+    })
+
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('schedules the end of the rest on start', async () => {
+      const { useRestTimer } = await import('../../app/composables/useRestTimer')
+      const timer = useRestTimer()
+
+      timer.start(60)
+
+      expect(posted()).toEqual([{ action: 'schedule', at: Date.now() + 60000, text: 'Rest complete' }])
+    })
+
+    it('moves the alert to the new end on reset', async () => {
+      const { useRestTimer } = await import('../../app/composables/useRestTimer')
+      const timer = useRestTimer()
+
+      timer.start(60)
+      vi.advanceTimersByTime(10000)
+      timer.reset()
+
+      expect(postMessage).toHaveBeenCalledTimes(2)
+      expect(lastPosted()).toEqual({ action: 'schedule', at: Date.now() + 60000, text: 'Rest complete' })
+    })
+
+    it('moves the alert to the new end on a preset', async () => {
+      const { useRestTimer } = await import('../../app/composables/useRestTimer')
+      const timer = useRestTimer()
+
+      timer.start(60)
+      vi.advanceTimersByTime(10000)
+      timer.setPreset(90)
+
+      expect(postMessage).toHaveBeenCalledTimes(2)
+      expect(lastPosted()).toEqual({ action: 'schedule', at: Date.now() + 90000, text: 'Rest complete' })
+    })
+
+    it('cancels on skip', async () => {
+      const { useRestTimer } = await import('../../app/composables/useRestTimer')
+      const timer = useRestTimer()
+
+      timer.start(60)
+      timer.skip()
+
+      expect(lastPosted()).toEqual({ action: 'cancel' })
+    })
+
+    it('reschedules when an adjustment leaves time on the clock', async () => {
+      const { useRestTimer } = await import('../../app/composables/useRestTimer')
+      const timer = useRestTimer()
+
+      timer.start(60)
+      timer.adjustTime(-5)
+
+      expect(postMessage).toHaveBeenCalledTimes(2)
+      expect(lastPosted()).toEqual({ action: 'schedule', at: Date.now() + 55000, text: 'Rest complete' })
+    })
+
+    it('cancels when an adjustment runs the rest down to 0', async () => {
+      const { useRestTimer } = await import('../../app/composables/useRestTimer')
+      const timer = useRestTimer()
+
+      timer.start(5)
+      timer.adjustTime(-5)
+
+      expect(lastPosted()).toEqual({ action: 'cancel' })
+    })
+
+    it('cancels instead of scheduling a past time, which AppFacade would ignore and keep the old alarm', async () => {
+      const { useRestTimer } = await import('../../app/composables/useRestTimer')
+      const timer = useRestTimer()
+
+      timer.start(60)
+      timer.start(0)
+
+      expect(lastPosted()).toEqual({ action: 'cancel' })
+    })
+
+    it('leaves the alert alone when the page reaches zero, so a slightly late alarm still fires', async () => {
+      const { useRestTimer } = await import('../../app/composables/useRestTimer')
+      const timer = useRestTimer()
+
+      timer.start(3)
+      vi.advanceTimersByTime(3000)
+
+      expect(timer.isRunning.value).toBe(false)
+      expect(postMessage).toHaveBeenCalledOnce()
+    })
+
+    it('keeps working when AppFacade did not inject the bridge', async () => {
+      const { useRestTimer } = await import('../../app/composables/useRestTimer')
+      vi.stubGlobal('window', {})
+      const timer = useRestTimer()
+
+      timer.start(60)
+      timer.adjustTime(5)
+      timer.skip()
+
+      expect(timer.isRunning.value).toBe(false)
+    })
+  })
 })
