@@ -136,3 +136,89 @@ test('deleting an account queues search deletes for its own foods and exercises'
     await db.end()
   }
 })
+
+test('the data wipe alone leaves no rows for the user across domains and keeps the account', async ({ page, goto }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  const { email } = await registerViaApi(page, makeUser())
+  const userId = (await apiFetch<{ user: { id: number } }>(page, 'GET', '/api/_auth/session')).json.user.id
+  const containerId = (await apiFetch<Array<{ id: number }>>(page, 'GET', '/api/nutrition/meal-containers')).json[0]!.id
+
+  const food = await apiFetch<{ id: number }>(page, 'POST', '/api/nutrition/foods', {
+    name: uniquePrefix('Wipe Food '),
+    servings: [{ kind: 'weight', label: 'g', quantity: 100, nutrients: { protein: 5 } }]
+  })
+  const foodUrl = `/api/nutrition/foods/${food.json.id}`
+  const detail = await apiFetch<{ servings: Array<{ id: number }> }>(page, 'GET', foodUrl)
+  const servingId = detail.json.servings[0]!.id
+  const ingredient = { foodId: food.json.id, foodServingId: servingId, quantity: 100, unitLabel: 'g' }
+  await apiFetch(page, 'POST', '/api/nutrition/recipes', {
+    name: 'Wipe Bowl',
+    servings: 1,
+    servingName: 'Bowl',
+    ingredients: [ingredient]
+  })
+  await apiFetch(page, 'POST', '/api/nutrition/saved-meals', { name: 'Wipe Meal', items: [ingredient] })
+  await apiFetch(page, 'POST', '/api/nutrition/diary/2026-09-01/entries', [
+    { entryType: 'food', containerId, foodId: food.json.id, quantity: 100, unitLabel: 'g' }
+  ])
+
+  const type = await apiFetch<{ id: number }>(page, 'POST', '/api/body/types', {
+    name: 'Wipe Waist',
+    unit: 'in',
+    precision: 1,
+    direction: 'lower'
+  })
+  await apiFetch(page, 'POST', '/api/body/entries', { typeId: type.json.id, value: 40, measuredOn: '2026-09-01' })
+
+  const reference = await apiFetch<{ categories: { id: number }[] }>(page, 'GET', '/api/workouts/reference')
+  const exercise = await apiFetch<{ id: number }>(page, 'POST', '/api/workouts/exercises', {
+    name: uniquePrefix('Wipe Lift '),
+    categoryId: reference.json.categories[0]!.id,
+    trackingType: 'weight_reps'
+  })
+  const routine = await apiFetch<{ id: number }>(page, 'POST', '/api/workouts/routines', { name: 'Wipe Routine' })
+  const daysUrl = `/api/workouts/routines/${routine.json.id}/days`
+  const withDay = await apiFetch<{ days: { id: number }[] }>(page, 'POST', daysUrl, { name: 'Day A' })
+  await apiFetch(page, 'POST', `/api/workouts/routine-days/${withDay.json.days[0]!.id}/entries`, {
+    exerciseId: exercise.json.id
+  })
+  const session = await apiFetch<{ id: number }>(page, 'POST', '/api/workouts/sessions', { performedOn: '2026-09-01' })
+  const logged = await apiFetch<{ entries: { id: number }[] }>(
+    page,
+    'POST',
+    `/api/workouts/sessions/${session.json.id}/entries`,
+    { exerciseId: exercise.json.id }
+  )
+  const set = await apiFetch(page, 'POST', `/api/workouts/entries/${logged.json.entries[0]!.id}/sets`, {
+    weight: 50,
+    reps: 8
+  })
+  expect(set.ok).toBe(true)
+
+  const db = new Client({ connectionString: process.env.DATABASE_URL })
+  await db.connect()
+  try {
+    const ownerColumns = await db.query<{ table_name: string; column_name: string }>(
+      `select table_name, column_name from information_schema.columns
+        where table_schema = 'app' and column_name in ('user_id', 'created_by_user_id')
+          and table_name not in ('access_tokens', 'auth_providers', 'google_health_connections', 'import_jobs')`
+    )
+    const countRows = async () => {
+      let total = 0
+      for (const { table_name: table, column_name: column } of ownerColumns.rows) {
+        const result = await db.query(`select count(*)::int as n from app."${table}" where "${column}" = $1`, [userId])
+        total += result.rows[0].n
+      }
+      return total
+    }
+    expect(await countRows()).toBeGreaterThan(10)
+
+    expect((await apiFetch(page, 'POST', '/api/nutrition/_test/wipe-user-data')).status).toBe(200)
+
+    expect(await countRows()).toBe(0)
+    const left = await db.query('select email from app.users where id = $1', [userId])
+    expect(left.rows).toEqual([{ email }])
+  } finally {
+    await db.end()
+  }
+})
