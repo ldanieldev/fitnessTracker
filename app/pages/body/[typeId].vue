@@ -139,7 +139,22 @@ function openEdit(entry: MeasurementEntry) {
             :markers="markers"
           />
         </UCard>
-        <BodyEntryList :entries="entriesFetch.data.value ?? []" :type="type" :direction="direction" @edit="openEdit" />
+        <BodySleepEntries
+          v-if="type.key === 'sleep'"
+          :entries="entriesFetch.data.value ?? []"
+          :type="type"
+          :direction="direction"
+          :from="from"
+          :to="to"
+          @edit="openEdit"
+        />
+        <BodyEntryList
+          v-else
+          :entries="entriesFetch.data.value ?? []"
+          :type="type"
+          :direction="direction"
+          @edit="openEdit"
+        />
       </div>
       <BodyEntrySheet v-model:open="sheetOpen" :type="type" :entry="editing" />
       <BodyGoalSheet v-model:open="goalOpen" :type="type" :goal="goal" :latest="latestValue" />

@@ -46,22 +46,32 @@ function daily() {
         }
       }
     ],
-    sleep: days.map((d, i) => ({
-      name: `users/stub/dataTypes/sleep/dataPoints/${d}`,
-      sleep: {
-        interval: { startTime: `${shiftDate(d, -1)}T22:00:00Z`, endTime: `${d}T12:00:00Z`, endUtcOffset: '-18000s' },
-        summary: {
-          minutesAsleep: String(420 + i * 30),
-          minutesAwake: '10',
-          stagesSummary: [
-            { type: 'LIGHT', minutes: '240' },
-            { type: 'DEEP', minutes: '90' },
-            { type: 'REM', minutes: '90' }
-          ]
-        },
-        metadata: { mainSleep: true }
+    sleep: [
+      ...days.map((d, i) => ({
+        name: `users/stub/dataTypes/sleep/dataPoints/${d}`,
+        sleep: {
+          interval: { startTime: `${shiftDate(d, -1)}T22:00:00Z`, endTime: `${d}T12:00:00Z`, endUtcOffset: '-18000s' },
+          summary: {
+            minutesAsleep: String(420 + i * 30),
+            minutesAwake: '10',
+            stagesSummary: [
+              { type: 'LIGHT', minutes: '240' },
+              { type: 'DEEP', minutes: '90' },
+              { type: 'REM', minutes: '90' }
+            ]
+          },
+          metadata: { mainSleep: true }
+        }
+      })),
+      {
+        name: `users/stub/dataTypes/sleep/dataPoints/nap-${days[0]}`,
+        sleep: {
+          interval: { startTime: `${days[0]}T18:00:00Z`, endTime: `${days[0]}T19:18:00Z`, endUtcOffset: '-18000s' },
+          summary: { minutesAsleep: '64', minutesAwake: '14' },
+          metadata: { mainSleep: false }
+        }
       }
-    })),
+    ],
     steps: days.map((d, i) => ({ civilStartTime: { date: civil(d) }, steps: { countSum: String(8000 + i * 1000) } }))
   }
 }

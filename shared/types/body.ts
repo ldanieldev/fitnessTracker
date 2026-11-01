@@ -16,6 +16,14 @@ export interface MeasurementType {
   sortOrder: number | null
 }
 
+export interface SleepNap {
+  id: number
+  day: string
+  startAt: string
+  endAt: string
+  minutesAsleep: number
+}
+
 // measuredAt is an ISO instant, measuredOn is YYYY-MM-DD
 export interface MeasurementEntry {
   id: number

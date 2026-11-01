@@ -9,6 +9,7 @@ export const BODY_KEYS = {
   goals: 'body:goals',
   entries: (typeId: number) => `body:entries:${typeId}:`,
   entriesRange: (typeId: number, from: string | null, to: string) => `body:entries:${typeId}:${from ?? ''}:${to}`,
+  naps: (from: string | null, to: string) => `body:naps:${from ?? ''}:${to}`,
   series: (typeId: number) => `body:series:${typeId}:`,
   seriesRange: (typeId: number, range: BodyRange) => `body:series:${typeId}:${range}`,
   steps: 'body:steps:',

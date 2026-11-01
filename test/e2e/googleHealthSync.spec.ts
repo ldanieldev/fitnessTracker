@@ -1,7 +1,7 @@
 import { expect, test } from '@nuxt/test-utils/playwright'
 import type { Page } from '@playwright/test'
 import { apiFetch, makeUser, registerViaApi } from './helpers'
-import type { MeasurementEntry, MeasurementType } from '../../shared/types/body'
+import type { MeasurementEntry, MeasurementType, SleepNap } from '../../shared/types/body'
 import type { GoogleHealthStatus, SyncResult } from '../../shared/types/googleHealth'
 import { shiftDate, todayDate } from '../../shared/utils/nutritionSummary'
 
@@ -57,6 +57,20 @@ test('sync now lands HRV, resting HR (WITH_SLEEP only), sleep hours and sessions
   const status = (await apiFetch<GoogleHealthStatus>(page, 'GET', '/api/integrations/google-health')).json
   expect(status.connection).toMatchObject({ status: 'active', lastError: null })
   expect(status.connection!.lastSyncedAt).not.toBeNull()
+})
+
+test('a synced nap shows on the Sleep page without changing that day\'s sleep hours', async ({ page, goto }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await connectedUser(page)
+  await apiFetch(page, 'POST', '/api/integrations/google-health/sync')
+
+  const naps = (await apiFetch<SleepNap[]>(page, 'GET', '/api/body/naps')).json
+  expect(naps.map((n) => [n.day, n.minutesAsleep])).toEqual([[serverDay(1), 64]])
+  expect((await entries(page, 'sleep')).find((e) => e.measuredOn === serverDay(1))!.value).toBe(7)
+
+  await goto(`/body/${await typeId(page, 'sleep')}`, { waitUntil: 'hydration' })
+  await page.locator('[data-test="range-tabs"]').getByRole('tab', { name: 'All' }).click()
+  await expect(page.locator(`[data-test="nap-row-${naps[0]!.id}"]`)).toContainText('1h 4m')
 })
 
 test('manual wins: a manual entry replaces the synced row on the next sync and is never overwritten', async ({
