@@ -75,6 +75,18 @@ services:
           cpus: '1.0'
     restart: unless-stopped
 
+  inngest-sync:
+    image: ghcr.io/ldanieldev/my-fitness-journal:0.1.11
+    container_name: my-fitness-journal-inngest-sync
+    command: ['bun', '.output/inngest-sync.mjs']
+    environment:
+      INNGEST_SERVE_ORIGIN: http://app:3000
+      INNGEST_SIGNING_KEY: CHANGE_ME_INNGEST_SIGNING_KEY
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: 'no'
+
   postgres:
     image: docker.io/library/postgres:18.6-alpine
     container_name: my-fitness-journal-db
@@ -144,7 +156,7 @@ services:
   inngest:
     image: docker.io/inngest/inngest:v1.49.0
     container_name: my-fitness-journal-inngest
-    # --poll-interval re-syncs the app's functions, so a redeploy needs no manual PUT /api/inngest.
+    # Syncs the app once at Inngest start, retrying each poll until it answers; inngest-sync covers every later deploy.
     command: ['inngest', 'start', '--sdk-url', 'http://app:3000/api/inngest', '--poll-interval', '60']
     environment:
       INNGEST_EVENT_KEY: CHANGE_ME_INNGEST_EVENT_KEY

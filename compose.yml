@@ -51,7 +51,9 @@ services:
 
   inngest:
     image: docker.io/inngest/inngest:v1.49.0
-    command: 'inngest start'
+    # Syncs bun dev once at Inngest start, retrying each poll until it answers; later job changes still need the PUT.
+    command:
+      ['inngest', 'start', '--sdk-url', 'http://host.docker.internal:3000/api/inngest', '--poll-interval', '60']
     ports:
       - '127.0.0.1:8288:8288'
       - '127.0.0.1:8289:8289'

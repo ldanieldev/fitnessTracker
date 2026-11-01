@@ -38,6 +38,7 @@ RUN --mount=type=secret,id=sentry_auth_token \
     && bun run build
 RUN bun build scripts/admin.ts --target=bun --outfile .output/admin.mjs
 RUN bun build scripts/migrate.ts --target=bun --outfile .output/migrate.mjs
+RUN bun build scripts/inngest-sync.ts --target=bun --outfile .output/inngest-sync.mjs
 
 # Production
 FROM base AS release
