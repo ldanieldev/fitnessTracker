@@ -1,8 +1,10 @@
 import { and, desc, eq, inArray, lt, or } from 'drizzle-orm'
-import type { SetMeasures } from '~~/shared/types/workout'
+import type { EntryTarget, SetMeasures } from '~~/shared/types/workout'
 import type { HistorySet } from '~~/shared/utils/workoutRecords'
+import { rangesOverlap } from '~~/shared/utils/workoutTargets'
 import { workoutEntries, workoutSessions, workoutSets } from '~~/server/db/schema'
 import { db } from '~~/server/utils/db'
+import { toEntryTarget } from '~~/server/utils/workouts/targets'
 
 export interface OrderedHistorySet extends HistorySet {
   sessionId: number
@@ -87,17 +89,23 @@ export async function earlierSetValues(
   return byExercise
 }
 
-export async function lastSetsByExercise(
+export async function lastSetsByEntry(
   userId: number,
   anchor: SessionAnchor,
-  exerciseIds: number[]
+  entries: { id: number; exerciseId: number; target: EntryTarget | null }[]
 ): Promise<Map<number, SetMeasures[]>> {
-  const byExercise = new Map<number, SetMeasures[]>()
-  if (!exerciseIds.length) return byExercise
+  const byEntry = new Map<number, SetMeasures[]>()
+  if (!entries.length) return byEntry
+  const exerciseIds = [...new Set(entries.map((entry) => entry.exerciseId))]
   const prior = await db
-    .selectDistinctOn([workoutEntries.exerciseId], {
+    .select({
+      id: workoutEntries.id,
       exerciseId: workoutEntries.exerciseId,
-      sessionId: workoutSessions.id
+      sessionId: workoutSessions.id,
+      targetSets: workoutEntries.targetSets,
+      targetLow: workoutEntries.targetLow,
+      targetHigh: workoutEntries.targetHigh,
+      targetWeight: workoutEntries.targetWeight
     })
     .from(workoutSessions)
     .innerJoin(workoutEntries, eq(workoutEntries.sessionId, workoutSessions.id))
@@ -105,39 +113,46 @@ export async function lastSetsByExercise(
     .where(
       and(eq(workoutSessions.userId, userId), inArray(workoutEntries.exerciseId, exerciseIds), earlierThan(anchor))
     )
-    .orderBy(
-      workoutEntries.exerciseId,
-      desc(workoutSessions.performedOn),
-      desc(workoutSessions.startedAt),
-      desc(workoutSessions.id)
+    .groupBy(workoutEntries.id, workoutSessions.id)
+    .orderBy(desc(workoutSessions.performedOn), desc(workoutSessions.startedAt), desc(workoutSessions.id))
+  if (!prior.length) return byEntry
+
+  const matches = entries.map((entry) => {
+    const candidates = prior.filter(
+      (row) => row.exerciseId === entry.exerciseId && rangesOverlap(entry.target, toEntryTarget(row))
     )
-  if (!prior.length) return byExercise
+    const sessionId = candidates[0]?.sessionId
+    return {
+      entryId: entry.id,
+      sourceIds: new Set(candidates.filter((row) => row.sessionId === sessionId).map((row) => row.id))
+    }
+  })
+  const sourceIds = [...new Set(matches.flatMap((match) => [...match.sourceIds]))]
+  if (!sourceIds.length) return byEntry
 
   const rows = await db
     .select({
-      exerciseId: workoutEntries.exerciseId,
+      entryId: workoutSets.entryId,
       weight: workoutSets.weight,
       reps: workoutSets.reps,
       distanceMeters: workoutSets.distanceMeters,
       durationSeconds: workoutSets.durationSeconds
     })
     .from(workoutSets)
-    .innerJoin(workoutEntries, eq(workoutEntries.id, workoutSets.entryId))
-    .where(
-      or(
-        ...prior.map((p) => and(eq(workoutEntries.sessionId, p.sessionId), eq(workoutEntries.exerciseId, p.exerciseId)))
-      )
-    )
+    .where(inArray(workoutSets.entryId, sourceIds))
     .orderBy(workoutSets.sortOrder, workoutSets.id)
 
-  for (const row of rows) {
+  const measuresOf = (row: (typeof rows)[number]) => {
     const { weight, reps, distanceMeters, durationSeconds } = withNumericMeasures(row)
     const measures: SetMeasures = {}
     if (weight != null) measures.weight = weight
     if (reps != null) measures.reps = reps
     if (distanceMeters != null) measures.distanceMeters = distanceMeters
     if (durationSeconds != null) measures.durationSeconds = durationSeconds
-    byExercise.set(row.exerciseId, [...(byExercise.get(row.exerciseId) ?? []), measures])
+    return measures
   }
-  return byExercise
+  for (const match of matches) {
+    byEntry.set(match.entryId, rows.filter((row) => match.sourceIds.has(row.entryId)).map(measuresOf))
+  }
+  return byEntry
 }

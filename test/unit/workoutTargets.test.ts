@@ -3,10 +3,38 @@ import {
   copyTargetsFrom,
   formatTargetRange,
   rangePlaceholder,
+  rangesOverlap,
   targetMetricFor,
   targetProgressLabel,
   targetSummary
 } from '../../shared/utils/workoutTargets'
+
+describe('rangesOverlap', () => {
+  const range = (low: number | null, high: number | null) => ({ sets: 3, low, high, weight: null })
+
+  it('keeps disjoint ranges apart', () => {
+    expect(rangesOverlap(range(4, 6), range(8, 10))).toBe(false)
+    expect(rangesOverlap(range(8, 10), range(4, 6))).toBe(false)
+  })
+
+  it('matches ranges that share a value, including only an endpoint', () => {
+    expect(rangesOverlap(range(12, 15), range(10, 15))).toBe(true)
+    expect(rangesOverlap(range(10, 15), range(10, 15))).toBe(true)
+    expect(rangesOverlap(range(4, 6), range(6, 10))).toBe(true)
+  })
+
+  it('treats a one-sided range as that single value', () => {
+    expect(rangesOverlap(range(5, null), range(4, 6))).toBe(true)
+    expect(rangesOverlap(range(null, 8), range(4, 6))).toBe(false)
+  })
+
+  it('matches anything when either side has no range', () => {
+    expect(rangesOverlap(null, range(4, 6))).toBe(true)
+    expect(rangesOverlap(range(4, 6), null)).toBe(true)
+    expect(rangesOverlap(range(null, null), range(4, 6))).toBe(true)
+    expect(rangesOverlap(null, null)).toBe(true)
+  })
+})
 
 describe('targetMetricFor', () => {
   it('prefers reps, then time, then distance', () => {

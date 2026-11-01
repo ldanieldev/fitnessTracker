@@ -1,5 +1,6 @@
 import { expect, test } from '@nuxt/test-utils/playwright'
 import { apiFetch, makeUser, registerViaApi, uniquePrefix } from './helpers'
+import type { Routine } from '../../shared/types/routine'
 import type { Exercise, ExerciseCategory, WorkoutSession } from '../../shared/types/workout'
 
 type Page = Parameters<typeof apiFetch>[0]
@@ -115,6 +116,78 @@ test('two sessions on the same day order by start, so the later one reads the ea
   const earlier = await get(page, morning.id)
   expect(records(earlier)).toEqual([[[]]])
   expect(earlier.entries[0]!.lastSets).toEqual([])
+})
+
+test('last time reads only history whose rep range overlaps, or that has no range', async ({ page, goto }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  const a = await exercise(page)
+
+  const routine = (await apiFetch<Routine>(page, 'POST', '/api/workouts/routines', { name: uniquePrefix('Range ') }))
+    .json
+  const addDay = async (name: string, ranges: [number, number][]) => {
+    const dayId = (
+      await apiFetch<Routine>(page, 'POST', `/api/workouts/routines/${routine.id}/days`, { name })
+    ).json.days.at(-1)!.id
+    for (const [targetLow, targetHigh] of ranges) {
+      const entries = (
+        await apiFetch<Routine>(page, 'POST', `/api/workouts/routine-days/${dayId}/entries`, { exerciseId: a.id })
+      ).json.days.at(-1)!.entries
+      await apiFetch(page, 'PATCH', `/api/workouts/routine-entries/${entries.at(-1)!.id}`, { targetLow, targetHigh })
+    }
+    return dayId
+  }
+  const heavy = await addDay('Heavy', [[4, 6]])
+  const light = await addDay('Light', [[8, 10]])
+  const both = await addDay('Both', [
+    [4, 6],
+    [8, 10]
+  ])
+  const start = async (performedOn: string, routineDayId: number) =>
+    (
+      await apiFetch<WorkoutSession>(page, 'POST', '/api/workouts/sessions', {
+        performedOn,
+        routineDayId,
+        pointer: 'keep'
+      })
+    ).json
+
+  const imported = await session(page, '2026-03-01', [a.id])
+  await log(page, imported.entries[0]!.id, 190, 6)
+  await log(page, imported.entries[0]!.id, 190, 5)
+  await finish(page, imported.id)
+
+  const firstLight = await start('2026-03-04', light)
+  await log(page, firstLight.entries[0]!.id, 135, 9)
+  await finish(page, firstLight.id)
+
+  const firstHeavy = await start('2026-03-08', heavy)
+  expect(firstHeavy.entries[0]!.lastSets).toEqual([
+    { weight: 190, reps: 6 },
+    { weight: 190, reps: 5 }
+  ])
+  await log(page, firstHeavy.entries[0]!.id, 195, 6)
+  await finish(page, firstHeavy.id)
+
+  const secondLight = await start('2026-03-11', light)
+  expect(secondLight.entries[0]!.lastSets).toEqual([{ weight: 135, reps: 9 }])
+  await finish(page, secondLight.id)
+
+  const twice = await start('2026-03-15', both)
+  expect(twice.entries.map((e) => e.lastSets)).toEqual([[{ weight: 195, reps: 6 }], [{ weight: 135, reps: 9 }]])
+  await log(page, twice.entries[0]!.id, 200, 5)
+  await log(page, twice.entries[1]!.id, 140, 8)
+  await finish(page, twice.id)
+
+  const nextHeavy = await start('2026-03-18', heavy)
+  expect(nextHeavy.entries[0]!.lastSets).toEqual([{ weight: 200, reps: 5 }])
+  await finish(page, nextHeavy.id)
+
+  const adHoc = await session(page, '2026-03-22', [a.id])
+  expect(adHoc.entries[0]!.lastSets).toEqual([
+    { weight: 200, reps: 5 },
+    { weight: 140, reps: 8 }
+  ])
 })
 
 const EXPECTED_SHAPE = {

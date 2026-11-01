@@ -8,7 +8,7 @@ import { assertOwnSession, loadSession } from '~~/server/utils/workouts/sessions
 import { refreshRollup } from '~~/server/utils/workouts/rollups'
 import {
   earlierSetValues,
-  lastSetsByExercise,
+  lastSetsByEntry,
   withNumericMeasures,
   type SessionAnchor
 } from '~~/server/utils/workouts/history'
@@ -85,7 +85,11 @@ export async function loadEntries(userId: number, session: SessionAnchor): Promi
   const [setRows, earlier, lastSets] = await Promise.all([
     loadSetRows(rows.map((row) => row.id)),
     earlierSetValues(userId, session, exerciseIds),
-    lastSetsByExercise(userId, session, exerciseIds)
+    lastSetsByEntry(
+      userId,
+      session,
+      rows.map((row) => ({ id: row.id, exerciseId: row.exerciseId, target: toEntryTarget(row) }))
+    )
   ])
 
   const exerciseOfEntry = new Map(rows.map((row) => [row.id, row.exerciseId]))
@@ -120,7 +124,7 @@ export async function loadEntries(userId: number, session: SessionAnchor): Promi
       optional: row.optional,
       restOverrideSeconds: row.restOverrideSeconds,
       sets,
-      lastSets: lastSets.get(row.exerciseId) ?? []
+      lastSets: lastSets.get(row.id) ?? []
     }
   })
 }

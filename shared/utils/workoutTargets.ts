@@ -16,6 +16,14 @@ export function targetMetricFor(trackingType: TrackingType): TargetMetric | null
   return null
 }
 
+// A missing range matches anything: imported sessions carry none but are still real history.
+export function rangesOverlap(a: EntryTarget | null, b: EntryTarget | null): boolean {
+  const aLow = a?.low ?? a?.high ?? null
+  const bLow = b?.low ?? b?.high ?? null
+  if (aLow === null || bLow === null) return true
+  return aLow <= (b?.high ?? bLow) && bLow <= (a?.high ?? aLow)
+}
+
 function targetValueOf(metric: TargetMetric, set: SetMeasures): number | null {
   return set[METRIC_FIELD[metric]] ?? null
 }
