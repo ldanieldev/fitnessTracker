@@ -96,4 +96,51 @@ describe('NutritionEntrySheet', () => {
     expect(body.find('[data-test="entry-sheet-unit"]').attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
+
+  it('edits a quick add\'s description and adds fiber, keeping its macros', async () => {
+    registerEndpoint('/api/nutrition/nutrients/tracked', () => [
+      { key: 'fiber', name: 'Fiber', unit: 'g', sortOrder: 0 }
+    ])
+    const quick = entry({
+      entryType: 'quick_add',
+      foodId: null,
+      foodServingId: null,
+      unitLabel: 'serving',
+      quantity: 1,
+      description: 'Burger',
+      nutrients: { energy: 760, protein: 40, carbohydrate: 60, fat: 40 }
+    })
+    const { wrapper, body } = await mountSheet(quick)
+    expect(body.find<HTMLInputElement>('[data-test="entry-sheet-description"]').element.value).toBe('Burger')
+    await body.find('[data-test="entry-sheet-description"]').setValue('Restaurant Burger')
+    await body.find('[data-test="entry-sheet-nutrient-fiber"]').setValue('6')
+    await body.find('[data-test="entry-save"]').trigger('click')
+    expect(wrapper.emitted('save')?.[0]).toEqual([
+      5,
+      {
+        description: 'Restaurant Burger',
+        nutrients: { energy: null, protein: 40, carbohydrate: 60, fat: 40, fiber: 6 }
+      }
+    ])
+    wrapper.unmount()
+  })
+
+  it('keeps a typed quick-add energy that does not match its macros', async () => {
+    registerEndpoint('/api/nutrition/nutrients/tracked', () => [])
+    const quick = entry({
+      entryType: 'quick_add',
+      foodId: null,
+      foodServingId: null,
+      unitLabel: 'serving',
+      quantity: 1,
+      description: 'Burger',
+      nutrients: { energy: 950, protein: 40 }
+    })
+    const { wrapper, body } = await mountSheet(quick)
+    expect(body.find<HTMLInputElement>('[data-test="entry-sheet-nutrient-energy"]').element.value).toBe('950')
+    await body.find('[data-test="entry-sheet-nutrient-protein"]').setValue('45')
+    await body.find('[data-test="entry-save"]').trigger('click')
+    expect(wrapper.emitted('save')?.[0]?.[1]).toMatchObject({ nutrients: { energy: 950, protein: 45 } })
+    wrapper.unmount()
+  })
 })

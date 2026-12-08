@@ -262,3 +262,55 @@ test('editing a quick-add quantity with the same unit echoed back is not a unit 
   expect(Number(day.json.entries[0].nutrients.protein)).toBeCloseTo(30, 6)
   expect(day.json.entries[0].unitLabel).toBe('g')
 })
+
+test('editing a quick add renames it, adds fiber and re-derives cleared energy', async ({ page, goto }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  const containers = await apiFetch<Array<{ id: number }>>(page, 'GET', '/api/nutrition/meal-containers')
+
+  const created = await apiFetch<{ ids: number[] }>(page, 'POST', '/api/nutrition/diary/2026-03-05/entries', [
+    {
+      entryType: 'quick_add',
+      containerId: containers.json[0].id,
+      description: 'Burger',
+      quantity: 1,
+      unitLabel: 'serving',
+      nutrients: { energy: 900, protein: 40, carbohydrate: 60, fat: 40 }
+    }
+  ])
+  const url = `/api/nutrition/diary/entries/${created.json.ids[0]}`
+
+  expect((await apiFetch(page, 'PUT', url, { description: 'Restaurant Burger', nutrients: { fiber: 6 } })).ok).toBe(
+    true
+  )
+  expect((await apiFetch(page, 'PUT', url, { nutrients: { energy: null } })).ok).toBe(true)
+
+  const day = await apiFetch<{ entries: Array<{ description: string; nutrients: Record<string, number> }> }>(
+    page,
+    'GET',
+    '/api/nutrition/diary/2026-03-05'
+  )
+  const [entry] = day.json.entries
+  expect(entry!.description).toBe('Restaurant Burger')
+  expect(Number(entry!.nutrients.fiber)).toBe(6)
+  expect(Number(entry!.nutrients.energy)).toBeCloseTo(760, 6)
+  expect(Number(entry!.nutrients.protein)).toBe(40)
+})
+
+test('only a quick add takes a description or nutrients edit', async ({ page, goto }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  const containers = await apiFetch<Array<{ id: number }>>(page, 'GET', '/api/nutrition/meal-containers')
+  const food = await apiFetch<{ id: number }>(page, 'POST', '/api/nutrition/foods', {
+    name: 'Rice',
+    servings: [{ kind: 'weight', label: 'g', quantity: 100, nutrients: { carbohydrate: 28 } }]
+  })
+  const created = await apiFetch<{ ids: number[] }>(page, 'POST', '/api/nutrition/diary/2026-03-05/entries', [
+    { entryType: 'food', containerId: containers.json[0].id, foodId: food.json.id, quantity: 100, unitLabel: 'g' }
+  ])
+
+  const res = await apiFetch(page, 'PUT', `/api/nutrition/diary/entries/${created.json.ids[0]}`, {
+    nutrients: { fiber: 1 }
+  })
+  expect(res.status).toBe(400)
+})

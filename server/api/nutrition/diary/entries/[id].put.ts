@@ -10,14 +10,18 @@ import { scaleSnapshot } from '~~/shared/utils/nutritionDerive'
 import { scaleStoredIngredientSnapshot } from '~~/shared/utils/nutritionRecipe'
 import { NoWeightBasisError, resolveNutrition } from '~~/shared/utils/nutritionResolve'
 import { normalizeUnitLabel } from '~~/shared/utils/nutritionUnits'
-import { routeId, zId } from '~~/server/utils/validation'
+import { nutrientIdMap } from '~~/server/utils/nutrition/nutrientIds'
+import { mergeQuickAddNutrients } from '~~/server/utils/nutrition/quickAddEdit'
+import { boundedRecord, routeId, zId } from '~~/server/utils/validation'
 
 const entryPatchSchema = z.object({
   quantity: z.number().positive().optional(),
   unitLabel: z.string().trim().min(1).max(64).optional(),
   containerId: zId.optional(),
   loggedAt: z.coerce.date().optional(),
-  notes: z.string().max(2000).nullish()
+  notes: z.string().max(2000).nullish(),
+  description: z.string().trim().min(1).max(255).optional(),
+  nutrients: boundedRecord(z.number().nonnegative().nullable(), 100).optional()
 })
 
 function normalizedLabelValue(raw: string): string {
@@ -49,6 +53,11 @@ export default defineEventHandler(async (event) => {
       .where(and(eq(diaryEntries.id, entryId), eq(diaryDays.userId, userId)))
       .then((r) => r[0])
     if (!entry) throw createError({ statusCode: 404, statusMessage: 'Entry not found' })
+
+    const editsQuickAdd = body.description !== undefined || body.nutrients !== undefined
+    if (editsQuickAdd && entry.entryType !== 'quick_add') {
+      throw createError({ statusCode: 400, statusMessage: 'Only a quick-add can change its description or nutrients' })
+    }
 
     const unitChanged =
       body.unitLabel !== undefined && normalizedLabelValue(body.unitLabel) !== normalizedLabelValue(entry.unitLabel)
@@ -125,6 +134,22 @@ export default defineEventHandler(async (event) => {
         .where(eq(diaryEntries.id, entry.id))
     }
 
+    if (body.nutrients !== undefined) {
+      const rows = await tx
+        .select({ nutrientId: diaryEntryNutrients.nutrientId, amount: diaryEntryNutrients.amount })
+        .from(diaryEntryNutrients)
+        .where(eq(diaryEntryNutrients.entryId, entry.id))
+      const stored = Object.fromEntries(rows.map((row) => [row.nutrientId, Number(row.amount)]))
+      const merged = mergeQuickAddNutrients(stored, body.nutrients, await nutrientIdMap())
+      await tx.delete(diaryEntryNutrients).where(eq(diaryEntryNutrients.entryId, entry.id))
+      const next = Object.entries(merged).map(([nutrientId, amount]) => ({
+        entryId: entry.id,
+        nutrientId: Number(nutrientId),
+        amount: String(amount)
+      }))
+      if (next.length) await tx.insert(diaryEntryNutrients).values(next)
+    }
+
     const plainUpdates: Partial<typeof diaryEntries.$inferInsert> = {}
     if (body.containerId !== undefined) {
       const container = await tx
@@ -144,6 +169,7 @@ export default defineEventHandler(async (event) => {
     }
     if (body.loggedAt !== undefined) plainUpdates.loggedAt = body.loggedAt
     if (body.notes !== undefined) plainUpdates.notes = body.notes
+    if (body.description !== undefined) plainUpdates.description = body.description
 
     if (Object.keys(plainUpdates).length) {
       await tx.update(diaryEntries).set(plainUpdates).where(eq(diaryEntries.id, entry.id))

@@ -78,6 +78,8 @@ export interface DiaryEntryPatch {
   containerId?: number
   loggedAt?: string
   notes?: string | null
+  description?: string
+  nutrients?: Record<string, number | null>
 }
 
 export function useDiaryDay(date: MaybeRefOrGetter<string>, opts: { immediate?: boolean } = {}) {

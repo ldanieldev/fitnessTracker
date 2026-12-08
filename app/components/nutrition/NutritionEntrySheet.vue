@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import type { DiaryEntry, DiaryEntryPatch } from '~/composables/useDiaryDay'
 import type { FoodDetail } from '~/types/nutrition'
-import { type EntryDraft, draftFromEntry, entryPatch, scaledPreview } from '~/utils/nutrition/entryEdit'
+import { NUTRITION_MACROS } from '~/constants/nutrition'
+import {
+  type EntryDraft,
+  draftFromEntry,
+  entryPatch,
+  quickAddPreview,
+  scaledPreview
+} from '~/utils/nutrition/entryEdit'
 import { resolveByLabel } from '~/utils/nutrition/resolveByLabel'
 import { keyNutrients } from '~~/shared/utils/nutritionKeyed'
 
@@ -10,7 +17,15 @@ const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ save: [id: number, patch: DiaryEntryPatch]; delete: [id: number]; copy: [id: number] }>()
 
 const { idToKey } = useNutrientCatalog()
+const { tracked } = useTrackedNutrients()
 const containerItems = useContainerItems(() => props.containers)
+
+const quickAddFields = computed(() => {
+  const macroKeys = new Set<string>(NUTRITION_MACROS.map((m) => m.key))
+  const extras = (tracked.value ?? []).filter((t) => !macroKeys.has(t.key))
+  return [...NUTRITION_MACROS, ...extras].map(({ key, name, unit }) => ({ key, name, unit }))
+})
+const isQuickAdd = computed(() => props.entry?.entryType === 'quick_add')
 
 const draft = ref<EntryDraft | null>(null)
 const food = ref<FoodDetail | null>(null)
@@ -20,7 +35,7 @@ const confirmingDelete = ref(false)
 watch(
   () => props.entry,
   async (value) => {
-    draft.value = value ? draftFromEntry(value) : null
+    draft.value = value ? draftFromEntry(value, quickAddFields.value.map((f) => f.key)) : null
     food.value = null
     foodMissing.value = false
     confirmingDelete.value = false
@@ -36,12 +51,23 @@ watch(
   { immediate: true }
 )
 
+watch(
+  () => [draft.value, draft.value?.quantity] as const,
+  ([current, next], [previous, prev]) => {
+    if (!isQuickAdd.value || !current || current !== previous || !next || !prev || next === prev) return
+    for (const [key, amount] of Object.entries(current.nutrients)) {
+      if (amount !== null) current.nutrients[key] = (amount * next) / prev
+    }
+  }
+)
+
 const showUnit = computed(() => props.entry?.entryType === 'food')
 
 const preview = computed<Record<string, number>>(() => {
   const entry = props.entry
   const current = draft.value
   if (!entry || !current) return {}
+  if (isQuickAdd.value) return quickAddPreview(current.nutrients)
   if (showUnit.value && food.value && current.unitLabel !== entry.unitLabel) {
     const byId = resolveByLabel(food.value, current.unitLabel, current.quantity)
     return byId ? keyNutrients(byId, idToKey.value) : {}
@@ -50,7 +76,12 @@ const preview = computed<Record<string, number>>(() => {
 })
 
 const patch = computed(() => (props.entry && draft.value ? entryPatch(props.entry, draft.value) : {}))
-const canSave = computed(() => (draft.value?.quantity ?? 0) > 0 && Object.keys(patch.value).length > 0)
+const canSave = computed(
+  () =>
+    (draft.value?.quantity ?? 0) > 0 &&
+    (!isQuickAdd.value || draft.value?.description.trim() !== '') &&
+    Object.keys(patch.value).length > 0
+)
 
 function save() {
   if (!props.entry || !canSave.value) return
@@ -63,6 +94,15 @@ function save() {
   <AppSheet v-model:open="open" :title="entry?.description ?? 'Entry'">
     <template #body>
       <div v-if="entry && draft" class="flex flex-col gap-3">
+        <UFormField v-if="isQuickAdd" label="Description">
+          <UInput
+            v-model="draft.description"
+            autocapitalize="words"
+            :maxlength="255"
+            class="w-full"
+            data-test="entry-sheet-description"
+          />
+        </UFormField>
         <NutritionAmountInput
           v-if="showUnit && food"
           :model-value="{ quantity: draft.quantity, unitLabel: draft.unitLabel }"
@@ -88,6 +128,22 @@ function save() {
               disabled
               class="w-full"
               data-test="entry-sheet-unit"
+            />
+          </UFormField>
+        </div>
+        <div v-if="isQuickAdd" class="grid grid-cols-2 gap-2">
+          <UFormField
+            v-for="field in quickAddFields"
+            :key="field.key"
+            :label="`${field.name} (${field.unit})`"
+          >
+            <AppNumberInput
+              :model-value="draft.nutrients[field.key] ?? null"
+              :min="0"
+              :placeholder="field.key === 'energy' ? 'From macros' : ''"
+              class="w-full"
+              :data-test="`entry-sheet-nutrient-${field.key}`"
+              @update:model-value="(value) => draft && (draft.nutrients[field.key] = value)"
             />
           </UFormField>
         </div>
