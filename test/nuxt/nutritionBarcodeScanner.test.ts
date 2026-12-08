@@ -91,6 +91,50 @@ describe('NutritionBarcodeScanner', () => {
     )
   })
 
+  it('emits instead of navigating when there is no diary date', async () => {
+    stubSecureContext(false)
+    registerEndpoint('/api/nutrition/foods/barcode/4000000000006', () => ({ found: 'local', foodId: 7 }))
+    registerEndpoint('/api/nutrition/foods/barcode/4000000000013', () => ({
+      found: 'off',
+      external: {
+        source: 'off',
+        externalId: '4000000000013',
+        name: 'Oats',
+        brand: null,
+        barcode: '4000000000013',
+        per100g: { carbohydrate: 60 },
+        servingGrams: null,
+        servingLabel: null,
+        attribution: null
+      }
+    }))
+    registerEndpoint('/api/nutrition/foods/barcode/4000000000020', () => {
+      throw createError({ statusCode: 404, statusMessage: 'Barcode not found', data: { errors: [] } })
+    })
+    registerEndpoint('/api/nutrition/foods/import', {
+      method: 'POST',
+      handler: async () => ({ id: 8, needsNutrition: false, owned: true })
+    })
+
+    const wrapper = await mountSuspended(NutritionBarcodeScanner)
+    await flushPromises()
+    const look = async (code: string) => {
+      await wrapper.find('[data-test="scan-manual-input"]').setValue(code)
+      await wrapper.find('[data-test="scan-manual-submit"]').trigger('click')
+      await flushPromises()
+    }
+
+    await look('4000000000006')
+    await look('4000000000013')
+    await wrapper.find('[data-test="scan-import"]').trigger('click')
+    await flushPromises()
+    await look('4000000000020')
+
+    expect(wrapper.emitted('found')).toEqual([[7], [8]])
+    expect(wrapper.emitted('missing')).toEqual([['4000000000020']])
+    expect(navigateToMock).not.toHaveBeenCalled()
+  })
+
   it('navigates with needsNutrition=1 when importing an external hit needs nutrition (P2-R29)', async () => {
     stubSecureContext(false)
     registerEndpoint('/api/nutrition/foods/barcode/3017624010701', () => ({

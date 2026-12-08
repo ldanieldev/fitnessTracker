@@ -10,9 +10,11 @@ const props = withDefaults(
     source?: 'recent' | 'favorites' | 'mine'
     scanTo?: string
     viewInPlace?: boolean
+    scanInPlace?: boolean
   }>(),
   {
     viewInPlace: false,
+    scanInPlace: false,
     multiple: true,
     needsNutritionFoodId: null,
     source: 'recent',
@@ -21,6 +23,7 @@ const props = withDefaults(
 )
 
 const picked = defineModel<PickedFood[]>({ default: () => [] })
+const emit = defineEmits<{ scan: [] }>()
 const infoOpen = ref(false)
 const infoFoodId = ref<number | null>(null)
 
@@ -254,8 +257,16 @@ function hitMenu(hit: FoodHit): DropdownMenuItem[][] {
       class="w-full"
       data-test="food-search-input"
     >
-      <template v-if="scanTo" #trailing>
-        <UButton icon="i-lucide-scan-barcode" variant="ghost" size="xs" :to="scanTo" data-test="scan-button" />
+      <template v-if="scanTo || scanInPlace" #trailing>
+        <UButton
+          icon="i-lucide-scan-barcode"
+          variant="ghost"
+          size="xs"
+          aria-label="Scan a barcode"
+          :to="scanTo"
+          data-test="scan-button"
+          @click="scanInPlace && emit('scan')"
+        />
       </template>
     </UInput>
 

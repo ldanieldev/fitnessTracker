@@ -132,3 +132,37 @@ test('views a food from the ingredient picker and an ingredient without leaving 
   await expect(page.locator('[data-test="ingredient-done"]')).toBeVisible()
   await expect(page.locator('[data-test="recipe-name"]')).toHaveValue(`${p} Chili`)
 })
+
+function gtin13(body12: string) {
+  const sum = [...body12].reduce((total, digit, i) => total + Number(digit) * (i % 2 ? 3 : 1), 0)
+  return body12 + String((10 - (sum % 10)) % 10)
+}
+
+test('scans a barcode in the ingredient picker: a known food is picked, an unknown one opens New food', async ({
+  page,
+  goto
+}) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  const p = uniquePrefix()
+  const barcode = gtin13(`29${String(Date.now()).slice(-10)}`)
+  await apiFetch(page, 'POST', '/api/nutrition/foods', {
+    name: `${p} Scanned Rice`,
+    barcode,
+    servings: [{ kind: 'weight', label: 'g', quantity: 100, nutrients: { carbohydrate: 28 } }]
+  })
+
+  await goto('/nutrition/recipes/new', { waitUntil: 'hydration' })
+  await page.locator('[data-test="add-ingredients"]').click()
+  await page.locator('[data-test="scan-button"]').click()
+  await page.locator('[data-test="scan-manual-input"]').fill(barcode)
+  await page.locator('[data-test="scan-manual-submit"]').click()
+  const picked = page.locator('[data-test="food-hit"]').filter({ has: page.locator('input[inputmode="decimal"]') })
+  await expect(picked).toHaveCount(1)
+  await expect(picked).toContainText(`${p} Scanned Rice`)
+
+  await page.locator('[data-test="scan-button"]').click()
+  await page.locator('[data-test="scan-manual-input"]').fill('0000000000000')
+  await page.locator('[data-test="scan-manual-submit"]').click()
+  await expect(page.locator('input[data-test="food-barcode"]')).toHaveValue('0000000000000')
+})

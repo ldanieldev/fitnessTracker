@@ -6,9 +6,10 @@ import { energyMismatchMessage } from '~/utils/nutrition/energyMismatch'
 import type { ImportedFoodResponse } from '~~/shared/types/nutrition'
 
 const props = defineProps<{
-  date: string
+  date?: string
   containerId?: number
 }>()
+const emit = defineEmits<{ found: [foodId: number]; missing: [code: string] }>()
 
 const containerQuery = computed(() => (props.containerId !== undefined ? `&containerId=${props.containerId}` : ''))
 
@@ -26,6 +27,7 @@ async function lookUpCode(code: string) {
     const result = await lookup(code)
     if (unmounted) return
     if (result.kind === 'local') {
+      if (!props.date) return emit('found', result.foodId)
       await navigateTo(`/nutrition/diary/${props.date}/add?foodId=${result.foodId}${containerQuery.value}`, {
         replace: true
       })
@@ -33,6 +35,7 @@ async function lookUpCode(code: string) {
       external.value = result.external
     } else {
       if (result.errors.length > 0) toast.add({ title: 'Barcode sources unavailable', color: 'warning' })
+      if (!props.date) return emit('missing', code)
       await navigateTo(`/nutrition/diary/${props.date}/foods/new?barcode=${code}${containerQuery.value}`, {
         replace: true
       })
@@ -83,6 +86,7 @@ async function importExternal() {
         color: 'warning'
       })
     }
+    if (!props.date) return emit('found', imported.id)
     const suffix = imported.needsNutrition ? '&needsNutrition=1' : ''
     await navigateTo(`/nutrition/diary/${props.date}/add?foodId=${imported.id}${suffix}${containerQuery.value}`, {
       replace: true
@@ -127,7 +131,10 @@ onUnmounted(() => {
       </div>
     </UCard>
 
-    <div class="sticky bottom-0 bg-default pt-2 pb-[env(safe-area-inset-bottom)]">
+    <div
+      class="sticky bottom-0 pt-2 pb-[env(safe-area-inset-bottom)]"
+      :class="date ? 'bg-default' : 'bg-elevated'"
+    >
       <UFormField label="Barcode">
         <div class="flex gap-2">
           <UInput
