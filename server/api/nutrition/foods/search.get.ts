@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { foodFavorites, foodNutrients, foods, foodServings, foodUsageStats } from '~~/server/db/schema'
 import { db } from '~~/server/utils/db'
@@ -13,6 +13,7 @@ import {
   type SearchCandidateRef
 } from '~~/server/utils/nutrition/searchProvider'
 import { rerank, type SearchCandidate } from '~~/server/utils/nutrition/searchRank'
+import { visibleFoodTo } from '~~/server/utils/nutrition/visibleFood'
 import { requireUserId } from '~~/server/utils/session'
 import { energyDensity } from '~~/shared/utils/nutritionDerive'
 
@@ -59,7 +60,7 @@ export default defineEventHandler(async (event) => {
       and(
         inArray(foods.id, ids),
         isNull(foods.deletedAt),
-        or(isNull(foods.createdByUserId), eq(foods.createdByUserId, userId))
+        visibleFoodTo(userId)
       )
     )
 

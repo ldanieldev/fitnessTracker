@@ -1,5 +1,6 @@
 import { expect, test } from '@nuxt/test-utils/playwright'
-import { apiFetch, makeUser, registerViaApi, seedCatalogFood } from './helpers'
+import { apiFetch, makeUser, rebuildSearchIndex, registerViaApi, seedCatalogFood, uniquePrefix } from './helpers'
+import { todayDate } from '../../shared/utils/nutritionSummary'
 
 test('creates a unit-first food and resolves both bases independently', async ({ page, goto }) => {
   await goto('/', { waitUntil: 'hydration' })
@@ -242,4 +243,43 @@ test('catalogue foods are read-only until forked into an independent user-owned 
   expect(copy.json.servings).toHaveLength(1)
   expect(Object.values(copy.json.servings[0]!.nutrients)).toContain(13)
   expect((await apiFetch(page, 'PUT', `/api/nutrition/foods/${forked.json.id}`, { name: 'Mine' })).ok).toBe(true)
+})
+
+test('a catalogue food the user has copied leaves their search and recents', async ({ page, goto }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  const name = `${uniquePrefix()} Catalogue Juice`
+  const { id: catalogueId } = await seedCatalogFood(page, {
+    name,
+    servings: [{ kind: 'weight', label: 'g', quantity: 100, nutrients: { carbohydrate: 10 } }]
+  })
+  const containers = await apiFetch<Array<{ id: number }>>(page, 'GET', '/api/nutrition/meal-containers')
+  await apiFetch(page, 'POST', `/api/nutrition/diary/${todayDate()}/entries`, [
+    { entryType: 'food', containerId: containers.json[0]!.id, foodId: catalogueId, quantity: 100, unitLabel: 'g' }
+  ])
+  await rebuildSearchIndex(page)
+
+  const ids = async () => ({
+    search: (
+      await apiFetch<{ hits: Array<{ id: number }> }>(
+        page,
+        'GET',
+        `/api/nutrition/foods/search?q=${encodeURIComponent(name)}`
+      )
+    ).json.hits.map((h) => h.id),
+    recent: (await apiFetch<Array<{ id: number }>>(page, 'GET', '/api/nutrition/foods/recent')).json.map((f) => f.id)
+  })
+  const before = await ids()
+  expect(before.search).toEqual([catalogueId])
+  expect(before.recent[0]).toBe(catalogueId)
+
+  const copy = await apiFetch<{ id: number }>(page, 'POST', `/api/nutrition/foods/${catalogueId}/fork`)
+  await rebuildSearchIndex(page)
+  const after = await ids()
+  expect(after.search).toEqual([copy.json.id])
+  expect(after.recent).not.toContain(catalogueId)
+
+  await apiFetch(page, 'DELETE', `/api/nutrition/foods/${copy.json.id}`)
+  await rebuildSearchIndex(page)
+  expect((await ids()).search).toEqual([catalogueId])
 })

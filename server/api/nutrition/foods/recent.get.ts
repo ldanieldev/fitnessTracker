@@ -1,9 +1,10 @@
-import { and, asc, eq, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { foodFavorites, foods, foodUsageStats } from '~~/server/db/schema'
 import { db } from '~~/server/utils/db'
 import { parseQuery } from '~~/server/utils/nutrition/parseBody'
 import { perDefaultByFood } from '~~/server/utils/nutrition/perDefault'
+import { visibleFoodTo } from '~~/server/utils/nutrition/visibleFood'
 import { requireUserId } from '~~/server/utils/session'
 
 const querySchema = z.object({ favorites: z.enum(['1']).optional() })
@@ -27,7 +28,7 @@ export default defineEventHandler(async (event) => {
     .where(
       and(
         isNull(foods.deletedAt),
-        or(isNull(foods.createdByUserId), eq(foods.createdByUserId, userId)),
+        visibleFoodTo(userId),
         query.favorites ? sql`${foodFavorites.userId} is not null` : isNull(foodUsageStats.hiddenAt)
       )
     )
