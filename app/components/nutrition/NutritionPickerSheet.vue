@@ -12,6 +12,13 @@ watch(open, (value) => {
 })
 
 const picker = ref<InstanceType<typeof NutritionFoodPicker>>()
+const newFoodOpen = ref(false)
+
+async function onFoodCreated(id: number) {
+  newFoodOpen.value = false
+  await picker.value?.runSearch()
+  await picker.value?.select(id)
+}
 
 function confirm() {
   emit('confirm', picked.value)
@@ -22,7 +29,25 @@ function confirm() {
 <template>
   <AppSheet v-model:open="open" :title="title" fullscreen>
     <template #body>
-      <NutritionFoodPicker ref="picker" v-model="picked" :multiple="multiple" />
+      <NutritionFoodPicker ref="picker" v-model="picked" :multiple="multiple">
+        <template #actions>
+          <UButton
+            icon="i-lucide-plus"
+            label="New food"
+            size="sm"
+            variant="soft"
+            color="neutral"
+            class="w-fit"
+            data-test="picker-new-food"
+            @click="newFoodOpen = true"
+          />
+        </template>
+      </NutritionFoodPicker>
+      <AppSheet v-model:open="newFoodOpen" title="New food" fullscreen>
+        <template #body>
+          <NutritionFoodForm v-if="newFoodOpen" in-sheet @created="onFoodCreated" />
+        </template>
+      </AppSheet>
     </template>
     <template #footer>
       <UButton

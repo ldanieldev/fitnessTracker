@@ -73,3 +73,29 @@ test('creates, edits, and repairs a recipe on the phone', async ({ page, goto })
   await expect(page).toHaveURL(/\/nutrition\/recipes$/)
   await expect(page.locator('[data-test="recipe-row"]', { hasText: `${p} Porridge` })).toContainText('190')
 })
+
+test('creates a new food from the ingredient picker without losing the unsaved recipe', async ({ page, goto }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  const p = uniquePrefix()
+
+  await goto('/nutrition/recipes/new', { waitUntil: 'hydration' })
+  await page.locator('[data-test="recipe-name"]').fill(`${p} Chili`)
+  await page.locator('[data-test="add-ingredients"]').click()
+  await page.locator('[data-test="picker-new-food"]').click()
+
+  await page.locator('[data-test="food-name"]').fill(`${p} Beans`)
+  await page.locator('[data-test="serving-label"]').fill('can')
+  await page.locator('[data-test="serving-protein"]').fill('20')
+  await page.locator('[data-test="serving-carbohydrate"]').fill('50')
+  await page.locator('[data-test="serving-fat"]').fill('2')
+  await page.locator('[data-test="food-submit"]').click()
+
+  const picked = page.locator('[data-test="food-hit"]').filter({ has: page.locator('input[inputmode="decimal"]') })
+  await expect(picked).toHaveCount(1)
+  await expect(picked).toContainText(`${p} Beans`)
+  await page.locator('[data-test="picker-confirm"]').click()
+
+  await expect(page.locator('[data-test="recipe-name"]')).toHaveValue(`${p} Chili`)
+  await expect(page.locator('[data-test="total-energy"]')).toContainText('298')
+})

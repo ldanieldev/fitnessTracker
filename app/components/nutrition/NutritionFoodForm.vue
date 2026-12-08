@@ -23,6 +23,7 @@ interface ParsedLabel {
 }
 
 const props = defineProps<{
+  inSheet?: boolean
   prefill?: {
     name?: string
     brand?: string
@@ -159,7 +160,7 @@ async function submit() {
 </script>
 
 <template>
-  <div class="pb-28 lg:pb-0">
+  <div :class="inSheet ? '' : 'pb-28 lg:pb-0'">
     <UCard>
       <div class="flex flex-col gap-4">
         <UFormField label="Name" required>
@@ -220,9 +221,11 @@ async function submit() {
       </div>
     </UCard>
     <div
-      class="
-        fixed inset-x-0 bottom-0 z-10 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] bg-default/95 border-t
-        border-default lg:sticky lg:inset-x-auto lg:-bottom-6 lg:pb-4
+      :class="
+        inSheet
+          ? 'sticky bottom-0 z-10 mt-4 py-3 bg-elevated/95'
+          : `fixed inset-x-0 bottom-0 z-10 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] bg-default/95 border-t
+            border-default lg:sticky lg:inset-x-auto lg:-bottom-6 lg:pb-4`
       "
     >
       <UButton
