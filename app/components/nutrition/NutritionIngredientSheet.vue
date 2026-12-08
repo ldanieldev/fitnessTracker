@@ -6,6 +6,7 @@ const open = defineModel<boolean>('open', { default: false })
 const emit = defineEmits<{ update: [line: EditorLine]; remove: [uid: string]; replace: [uid: string] }>()
 
 const draft = ref({ quantity: 1, unitLabel: '' })
+const infoOpen = ref(false)
 watch(
   () => props.line,
   (line) => {
@@ -46,6 +47,15 @@ function replace() {
           <UButton label="Replace" color="neutral" variant="soft" data-test="ingredient-replace" @click="replace" />
           <UButton
             v-if="line?.food"
+            icon="i-lucide-info"
+            color="neutral"
+            variant="soft"
+            aria-label="View food"
+            data-test="ingredient-info"
+            @click="infoOpen = true"
+          />
+          <UButton
+            v-if="line?.food"
             label="Done"
             class="ml-auto"
             :disabled="!(draft.quantity > 0)"
@@ -54,6 +64,7 @@ function replace() {
           />
         </div>
       </div>
+      <NutritionFoodInfoSheet v-model:open="infoOpen" :food-id="line?.foodId ?? null" />
     </template>
   </AppSheet>
 </template>

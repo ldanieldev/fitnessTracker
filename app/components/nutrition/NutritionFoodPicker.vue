@@ -9,8 +9,10 @@ const props = withDefaults(
     needsNutritionFoodId?: number | null
     source?: 'recent' | 'favorites' | 'mine'
     scanTo?: string
+    viewInPlace?: boolean
   }>(),
   {
+    viewInPlace: false,
     multiple: true,
     needsNutritionFoodId: null,
     source: 'recent',
@@ -19,6 +21,13 @@ const props = withDefaults(
 )
 
 const picked = defineModel<PickedFood[]>({ default: () => [] })
+const infoOpen = ref(false)
+const infoFoodId = ref<number | null>(null)
+
+function viewFood(id: number) {
+  infoFoodId.value = id
+  infoOpen.value = true
+}
 
 const fail = useFailToast()
 const query = ref('')
@@ -225,7 +234,10 @@ async function removeFromRecents(hit: FoodHit) {
 }
 
 function hitMenu(hit: FoodHit): DropdownMenuItem[][] {
-  const items: DropdownMenuItem[] = [{ label: 'View food', icon: 'i-lucide-info', to: `/nutrition/foods/${hit.id}` }]
+  const view: DropdownMenuItem = props.viewInPlace
+    ? { label: 'View food', icon: 'i-lucide-info', onSelect: () => viewFood(hit.id) }
+    : { label: 'View food', icon: 'i-lucide-info', to: `/nutrition/foods/${hit.id}` }
+  const items: DropdownMenuItem[] = [view]
   if (props.source === 'recent')
     items.push({ label: 'Remove from recents', icon: 'i-lucide-eye-off', onSelect: () => removeFromRecents(hit) })
   return [items]
@@ -326,5 +338,6 @@ function hitMenu(hit: FoodHit): DropdownMenuItem[][] {
       </NutritionResultRow>
       <p v-if="loaded && hits.length === 0" class="text-sm text-dimmed">No foods found</p>
     </div>
+    <NutritionFoodInfoSheet v-if="viewInPlace" v-model:open="infoOpen" :food-id="infoFoodId" />
   </div>
 </template>

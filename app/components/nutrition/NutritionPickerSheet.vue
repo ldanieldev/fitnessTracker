@@ -29,7 +29,7 @@ function confirm() {
 <template>
   <AppSheet v-model:open="open" :title="title" fullscreen>
     <template #body>
-      <NutritionFoodPicker ref="picker" v-model="picked" :multiple="multiple">
+      <NutritionFoodPicker ref="picker" v-model="picked" :multiple="multiple" view-in-place>
         <template #actions>
           <UButton
             icon="i-lucide-plus"

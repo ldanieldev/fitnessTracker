@@ -99,3 +99,36 @@ test('creates a new food from the ingredient picker without losing the unsaved r
   await expect(page.locator('[data-test="recipe-name"]')).toHaveValue(`${p} Chili`)
   await expect(page.locator('[data-test="total-energy"]')).toContainText('298')
 })
+
+test('views a food from the ingredient picker and an ingredient without leaving the recipe', async ({ page, goto }) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  const p = uniquePrefix()
+  await apiFetch(page, 'POST', '/api/nutrition/foods', {
+    name: `${p} Beans`,
+    servings: [{ kind: 'named', label: 'can', quantity: 1, nutrients: { protein: 20, carbohydrate: 50, fiber: 15 } }]
+  })
+  await rebuildSearchIndex(page)
+
+  await goto('/nutrition/recipes/new', { waitUntil: 'hydration' })
+  await page.locator('[data-test="recipe-name"]').fill(`${p} Chili`)
+  await page.locator('[data-test="add-ingredients"]').click()
+  await page.locator('[data-test="food-search-input"]').fill(p)
+  const hit = page.locator('[data-test="food-hit"]', { hasText: `${p} Beans` })
+  await hit.getByRole('button', { name: 'Food actions' }).click()
+  await page.getByRole('menuitem', { name: 'View food' }).click()
+  await expect(page.locator('[data-test="food-info-serving"]')).toContainText('1 can')
+  await expect(page.locator('[data-test="food-info-serving"]')).toContainText('Fib 15')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-test="food-info"]')).toHaveCount(0)
+  await expect(page).toHaveURL(/\/nutrition\/recipes\/new$/)
+
+  await hit.locator('[data-test="food-hit-checkbox"]').click()
+  await page.locator('[data-test="picker-confirm"]').click()
+  await page.locator('[data-test="ingredient-row"]').click()
+  await page.locator('[data-test="ingredient-info"]').click()
+  await expect(page.locator('[data-test="food-info-serving"]')).toContainText('1 can')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-test="ingredient-done"]')).toBeVisible()
+  await expect(page.locator('[data-test="recipe-name"]')).toHaveValue(`${p} Chili`)
+})
