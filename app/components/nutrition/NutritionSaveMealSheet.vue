@@ -77,14 +77,14 @@ async function submit() {
     <template #body>
       <div class="flex flex-col gap-3">
         <UFormField label="Name">
-          <UInput v-model="name" class="w-full" data-test="save-meal-name" />
+          <UInput v-model="name" autocapitalize="words" class="w-full" data-test="save-meal-name" />
         </UFormField>
         <template v-if="kind === 'recipe'">
           <UFormField label="Servings">
             <AppNumberInput v-model="servings" :min="0" class="w-full" data-test="save-meal-servings" />
           </UFormField>
           <UFormField label="Serving name">
-            <UInput v-model="servingName" class="w-full" data-test="save-meal-serving-name" />
+            <UInput v-model="servingName" autocapitalize="words" class="w-full" data-test="save-meal-serving-name" />
           </UFormField>
         </template>
         <UButton

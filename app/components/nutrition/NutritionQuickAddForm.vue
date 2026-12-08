@@ -59,6 +59,7 @@ function submit() {
         <UInput
           v-model="description"
           placeholder="e.g. Restaurant burger"
+          autocapitalize="words"
           class="w-full"
           data-test="quick-add-description"
         />

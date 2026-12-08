@@ -151,14 +151,14 @@ const menu = computed<DropdownMenuItem[][]>(() =>
     <template #body>
       <div v-if="loaded" class="flex flex-col gap-6 max-w-3xl mx-auto w-full pb-28 lg:pb-0">
         <UFormField label="Name" required>
-          <UInput v-model="name" class="w-full" data-test="recipe-name" />
+          <UInput v-model="name" autocapitalize="words" class="w-full" data-test="recipe-name" />
         </UFormField>
         <div class="grid grid-cols-2 gap-3">
           <UFormField label="Servings" required>
             <AppNumberInput v-model="servings" :min="0" :step="0.5" class="w-full" data-test="recipe-servings" />
           </UFormField>
           <UFormField label="Serving name" required>
-            <UInput v-model="servingName" class="w-full" data-test="recipe-serving-name" />
+            <UInput v-model="servingName" autocapitalize="words" class="w-full" data-test="recipe-serving-name" />
           </UFormField>
         </div>
 

@@ -131,7 +131,7 @@ const menu = computed<DropdownMenuItem[][]>(() =>
     <template #body>
       <div v-if="loaded" class="flex flex-col gap-6 max-w-3xl mx-auto w-full pb-28 lg:pb-0">
         <UFormField label="Name" required>
-          <UInput v-model="name" class="w-full" data-test="meal-name" />
+          <UInput v-model="name" autocapitalize="words" class="w-full" data-test="meal-name" />
         </UFormField>
 
         <div class="flex items-center justify-between">
