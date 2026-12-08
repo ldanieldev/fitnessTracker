@@ -144,21 +144,24 @@ const diary = (eaten: number, protein = 0, energy = 2000) => ({
   totals: { energy: eaten, protein }
 })
 
-const stepWeek = (steps: number | null, target: number | null) => [
-  {
-    start: today,
-    end: today,
-    days: [{ date: today, steps, partial: false, target }],
-    total: steps ?? 0,
-    logged: 1,
-    average: null,
-    budget: null,
-    met: null,
-    remaining: null,
-    openDays: null,
-    neededPerDay: null
-  }
-]
+const stepWeek = (total: number | null, budget: number | null, openDays = 3) => {
+  const remaining = budget === null ? null : Math.max(budget - (total ?? 0), 0)
+  return [
+    {
+      start: today,
+      end: today,
+      days: [{ date: today, steps: total, partial: false, target: budget }],
+      total: total ?? 0,
+      logged: 1,
+      average: null,
+      budget,
+      met: null,
+      remaining,
+      openDays: remaining === null ? null : openDays,
+      neededPerDay: remaining && openDays ? Math.ceil(remaining / openDays) : null
+    }
+  ]
+}
 
 const consistencyWith = (days: string[]) => ({
   weekStart: 0,
@@ -225,16 +228,20 @@ describe('DashboardTodayStrip', () => {
     }
   })
 
-  it('compares steps with the target and offers a goal without one', async () => {
-    weeks = stepWeek(6000, 8000)
+  it('paces steps against the weekly budget and offers a goal without one', async () => {
+    weeks = stepWeek(37_600, 56_000)
     let wrapper = await mounted()
     expect(row(wrapper, 'steps').attributes('data-state')).toBe('open')
-    expect(row(wrapper, 'steps').find('[data-test="today-value"]').text()).toBe('2,000 to go')
-    expect(row(wrapper, 'steps').text()).toContain('6,000 of 8,000')
-    weeks = stepWeek(9000, 8000)
+    expect(row(wrapper, 'steps').find('[data-test="today-value"]').text()).toBe('18,400 to go this week')
+    expect(row(wrapper, 'steps').text()).toContain('6,134/day for 3 days')
+    weeks = stepWeek(50_000, 56_000, 0)
+    wrapper = await mounted()
+    expect(row(wrapper, 'steps').text()).toContain('50,000 of 56,000')
+    weeks = stepWeek(57_000, 56_000)
     wrapper = await mounted()
     expect(row(wrapper, 'steps').attributes('data-state')).toBe('done')
-    expect(row(wrapper, 'steps').find('[data-test="today-value"]').text()).toBe('9,000 steps')
+    expect(row(wrapper, 'steps').find('[data-test="today-value"]').text()).toBe('57,000 this week')
+    expect(row(wrapper, 'steps').text()).toContain('Weekly target met')
     weeks = stepWeek(null, null)
     wrapper = await mounted()
     expect(row(wrapper, 'steps').attributes('data-state')).toBe('open')

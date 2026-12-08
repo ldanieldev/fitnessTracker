@@ -143,19 +143,25 @@ function caloriesRow(sources: NonNullable<typeof nutrition>): Row {
 }
 
 function stepsRow(sources: NonNullable<typeof body>): Row {
-  const day = sources.steps.data.value?.[0]?.days.find((d) => d.date === today.value) ?? null
-  const steps = day?.steps ?? 0
-  const target = day?.target ?? null
-  const met = target !== null && steps >= target
+  const week = sources.steps.data.value?.[0] ?? null
+  const base = { key: 'steps', label: 'Steps', to: '/body/steps', load: loadOf(sources.steps) } as const
+  if (!week || week.budget === null || week.remaining === null) {
+    const steps = week?.days.find((d) => d.date === today.value)?.steps ?? 0
+    return { ...base, state: 'open', value: `${n(steps)} steps`, secondary: 'Set a goal' }
+  }
+  if (week.remaining === 0) {
+    return { ...base, state: 'done', value: `${n(week.total)} this week`, secondary: 'Weekly target met' }
+  }
+  const days = week.openDays === 1 ? 'day' : 'days'
   return {
-    key: 'steps',
-    label: 'Steps',
-    to: '/body/steps',
-    load: loadOf(sources.steps),
-    state: met ? 'done' : 'open',
-    value: target === null || met ? `${n(steps)} steps` : `${n(target - steps)} to go`,
-    secondary: target === null ? 'Set a goal' : met ? undefined : `${n(steps)} of ${n(target)}`,
-    progress: target === null || met ? undefined : Math.min(1, steps / target)
+    ...base,
+    state: 'open',
+    value: `${n(week.remaining)} to go this week`,
+    secondary:
+      week.neededPerDay !== null && week.openDays
+        ? `${n(week.neededPerDay)}/day for ${week.openDays} ${days}`
+        : `${n(week.total)} of ${n(week.budget)}`,
+    progress: Math.min(1, week.total / week.budget)
   }
 }
 
