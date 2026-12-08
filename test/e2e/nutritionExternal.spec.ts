@@ -9,14 +9,14 @@ const STUB_BARCODE_2 = '4017624010717'
 test.describe('external food search, barcode lookup and import', () => {
   test.skip(!process.env.NUXT_OFF_USER_AGENT, 'OFF not configured')
 
-  test('imports a barcode hit from OFF, is idempotent, and becomes read-only local catalogue', async ({
+  test('imports a barcode hit from OFF as the user\'s own editable food, once', async ({
     page,
     goto
   }) => {
     await goto('/', { waitUntil: 'hydration' })
     await registerViaApi(page, makeUser())
 
-    // The dev DB is persistent with no delete path for catalogue rows, so this barcode may already be imported.
+    // Older runs left this barcode as a catalogue row in the persistent dev DB, so accept a local hit as well as OFF.
     const found = await apiFetch<{ found: string; foodId?: number; external?: { source: string; externalId: string } }>(
       page,
       'GET',
@@ -35,7 +35,7 @@ test.describe('external food search, barcode lookup and import', () => {
     )
     expect(imported.status).toBe(200)
     expect(imported.json.needsNutrition).toBe(false)
-    expect(imported.json.owned).toBe(false)
+    expect(imported.json.owned).toBe(true)
     const { id } = imported.json
 
     const read = await apiFetch<{
@@ -60,8 +60,13 @@ test.describe('external food search, barcode lookup and import', () => {
     expect(localAfterImport.json.found).toBe('local')
     expect(localAfterImport.json.foodId).toBe(id)
 
-    const blockedEdit = await apiFetch(page, 'PUT', `/api/nutrition/foods/${id}`, { name: 'Hacked' })
-    expect(blockedEdit.status).toBe(403)
+    const edit = await apiFetch(page, 'PUT', `/api/nutrition/foods/${id}`, { name: 'Stub Spread' })
+    expect(edit.status).toBe(200)
+    const again = await apiFetch<{ id: number }>(page, 'POST', '/api/nutrition/foods/import', {
+      source: 'off',
+      externalId: STUB_BARCODE
+    })
+    expect(again.json.id).toBe(id)
   })
 
   test('skips the user\'s own food for an external-only barcode lookup', async ({ page, goto }) => {

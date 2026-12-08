@@ -1,4 +1,4 @@
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNull } from 'drizzle-orm'
 import { foods, foodServings, foodSources } from '~~/server/db/schema'
 import { toGtin13 } from '~~/shared/utils/gtin'
 import type { DbClient, RootDbClient } from '../db'
@@ -12,19 +12,15 @@ import { nutrientIdMap } from './nutrientIds'
 export interface ImportTargetInput {
   existingBySource: { id: number } | null
   existingByBarcode: { id: number } | null
-  persistable: boolean
 }
 
-export type ImportTarget = { action: 'reuse'; id: number } | { action: 'create-catalog' } | { action: 'create-owned' }
+export type ImportTarget = { action: 'reuse'; id: number } | { action: 'create' }
 
-export function resolveImportTarget({
-  existingBySource,
-  existingByBarcode,
-  persistable
-}: ImportTargetInput): ImportTarget {
+/** Imports are the user's own editable food, so a re-import reuses theirs instead of a read-only catalogue row. */
+export function resolveImportTarget({ existingBySource, existingByBarcode }: ImportTargetInput): ImportTarget {
   if (existingBySource) return { action: 'reuse', id: existingBySource.id }
   if (existingByBarcode) return { action: 'reuse', id: existingByBarcode.id }
-  return persistable ? { action: 'create-catalog' } : { action: 'create-owned' }
+  return { action: 'create' }
 }
 
 export interface ImportedFood {
@@ -68,41 +64,35 @@ async function findExistingImportedFood(
   db: DbClient,
   userId: number,
   external: ExternalFood,
-  source: { id: number; persistable: boolean }
+  sourceId: number
 ): Promise<ImportedFood | null> {
+  const own = and(eq(foods.createdByUserId, userId), isNull(foods.deletedAt))
   const existingBySource = await db
     .select({ id: foods.id })
     .from(foods)
-    .where(
-      and(
-        eq(foods.sourceId, source.id),
-        eq(foods.externalId, external.externalId),
-        isNull(foods.deletedAt),
-        source.persistable ? isNull(foods.createdByUserId) : eq(foods.createdByUserId, userId)
-      )
-    )
+    .where(and(own, eq(foods.sourceId, sourceId), eq(foods.externalId, external.externalId)))
     .limit(1)
     .then((r) => r[0] ?? null)
 
   const barcodeKey = importBarcodeKey(external)
-  const existingByBarcode =
-    source.persistable && barcodeKey
-      ? await db
-          .select({ id: foods.id })
-          .from(foods)
-          .where(and(eq(foods.barcode, barcodeKey), isNull(foods.createdByUserId), isNull(foods.deletedAt)))
-          .limit(1)
-          .then((r) => r[0] ?? null)
-      : null
+  const existingByBarcode = barcodeKey
+    ? await db
+        .select({ id: foods.id })
+        .from(foods)
+        .where(and(own, eq(foods.barcode, barcodeKey)))
+        .orderBy(desc(foods.id))
+        .limit(1)
+        .then((r) => r[0] ?? null)
+    : null
 
-  const target = resolveImportTarget({ existingBySource, existingByBarcode, persistable: source.persistable })
+  const target = resolveImportTarget({ existingBySource, existingByBarcode })
   if (target.action !== 'reuse') return null
 
   const liveServings = await db
     .select({ id: foodServings.id })
     .from(foodServings)
     .where(and(eq(foodServings.foodId, target.id), isNull(foodServings.deletedAt)))
-  return { id: target.id, needsNutrition: liveServings.length === 0, owned: !source.persistable }
+  return { id: target.id, needsNutrition: liveServings.length === 0, owned: true }
 }
 
 export async function importExternalFood(
@@ -112,7 +102,7 @@ export async function importExternalFood(
 ): Promise<ImportedFood> {
   const source = await requireSource(db, external.source)
 
-  const existing = await findExistingImportedFood(db, userId, external, source)
+  const existing = await findExistingImportedFood(db, userId, external, source.id)
   if (existing) return existing
 
   const mapped = mapExternalFood(external)
@@ -132,7 +122,7 @@ export async function importExternalFood(
     db,
     async (tx) => {
       const created = await createFoodRecord(tx, {
-        ownerId: source.persistable ? null : userId,
+        ownerId: userId,
         sourceId: source.id,
         externalId: external.externalId,
         barcode: mapped.barcode,
@@ -140,8 +130,8 @@ export async function importExternalFood(
         brand: mapped.brand,
         prepared
       })
-      return { id: created.id, needsNutrition: prepared.length === 0, owned: !source.persistable }
+      return { id: created.id, needsNutrition: prepared.length === 0, owned: true }
     },
-    () => findExistingImportedFood(db, userId, external, source)
+    () => findExistingImportedFood(db, userId, external, source.id)
   )
 }

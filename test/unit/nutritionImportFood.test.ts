@@ -9,36 +9,29 @@ describe('importBarcodeKey', () => {
 })
 
 describe('resolveImportTarget', () => {
-  it('reuses the existing catalogue/owned row found by (sourceId, externalId)', () => {
-    expect(resolveImportTarget({ existingBySource: { id: 1 }, existingByBarcode: null, persistable: true })).toEqual({
+  it('reuses the user\'s row found by (sourceId, externalId)', () => {
+    expect(resolveImportTarget({ existingBySource: { id: 1 }, existingByBarcode: null })).toEqual({
       action: 'reuse',
       id: 1
     })
   })
 
   it('prefers the by-source match over a by-barcode match when both exist', () => {
-    expect(
-      resolveImportTarget({ existingBySource: { id: 1 }, existingByBarcode: { id: 2 }, persistable: true })
-    ).toEqual({ action: 'reuse', id: 1 })
+    expect(resolveImportTarget({ existingBySource: { id: 1 }, existingByBarcode: { id: 2 } })).toEqual({
+      action: 'reuse',
+      id: 1
+    })
   })
 
-  it('falls back to a catalogue row sharing the same barcode when no by-source match exists', () => {
-    expect(resolveImportTarget({ existingBySource: null, existingByBarcode: { id: 2 }, persistable: true })).toEqual({
+  it('falls back to the user\'s own food with the same barcode, such as an edited copy', () => {
+    expect(resolveImportTarget({ existingBySource: null, existingByBarcode: { id: 2 } })).toEqual({
       action: 'reuse',
       id: 2
     })
   })
 
-  it('creates a new catalogue row when persistable and nothing to reuse', () => {
-    expect(resolveImportTarget({ existingBySource: null, existingByBarcode: null, persistable: true })).toEqual({
-      action: 'create-catalog'
-    })
-  })
-
-  it('creates a user-owned row for a non-persistable source (fatsecret) when nothing to reuse', () => {
-    expect(resolveImportTarget({ existingBySource: null, existingByBarcode: null, persistable: false })).toEqual({
-      action: 'create-owned'
-    })
+  it('creates a food the user owns when there is nothing to reuse', () => {
+    expect(resolveImportTarget({ existingBySource: null, existingByBarcode: null })).toEqual({ action: 'create' })
   })
 })
 
