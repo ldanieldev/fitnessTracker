@@ -82,7 +82,10 @@ function barProgress(key: (typeof barKeys)[number]): number | null {
         </template>
       </div>
 
-      <NutritionMacroText :nutrients="total" :extras="extraRows" test-prefix="total" />
+      <div class="flex flex-wrap items-baseline gap-x-2">
+        <span v-if="props.perServing" class="text-xs text-dimmed" data-test="total-label">Whole recipe</span>
+        <NutritionMacroText :nutrients="total" :extras="extraRows" test-prefix="total" />
+      </div>
     </div>
   </UCard>
 </template>

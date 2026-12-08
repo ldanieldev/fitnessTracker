@@ -20,6 +20,26 @@ describe('NutritionTotalsPanel', () => {
     expect(wrapper.text()).toContain('Fib')
   })
 
+  it('labels the totals line as the whole recipe only when there is a per-serving figure', async () => {
+    registerEndpoint('/api/nutrition/nutrients/tracked', () => [
+      { key: 'fiber', name: 'Fiber', unit: 'g', sortOrder: 0 }
+    ])
+    const recipe = await mountSuspended(NutritionTotalsPanel, {
+      props: {
+        total: { energy: 500, protein: 21, carbohydrate: 67, fat: 9, fiber: 32 },
+        perServing: { energy: 125, protein: 5.3, carbohydrate: 16.8, fat: 2.3, fiber: 8 },
+        servingName: 'bowl'
+      }
+    })
+    expect(recipe.find('[data-test="total-label"]').text()).toBe('Whole recipe')
+    expect(recipe.find('[data-test="per-serving-fiber"]').text()).toContain('8')
+
+    const meal = await mountSuspended(NutritionTotalsPanel, {
+      props: { total: { energy: 500, protein: 21, carbohydrate: 67, fat: 9, fiber: 32 } }
+    })
+    expect(meal.find('[data-test="total-label"]').exists()).toBe(false)
+  })
+
   it('keeps the protein/carb/fat total hooks even with nothing tracked beyond the macros', async () => {
     registerEndpoint('/api/nutrition/nutrients/tracked', () => [])
     const wrapper = await mountSuspended(NutritionTotalsPanel, {
