@@ -22,7 +22,6 @@ const canLoadMore = computed(
   () => weeksFetch.status.value === 'pending' || (weeks.value.length === count.value && count.value < STEP_WEEKS_MAX)
 )
 const known = computed(() => stepCounts(weeks.value))
-const lastWeekTotal = computed(() => (past.value[0]?.logged ? past.value[0].total : null))
 const bestDay = computed(() => {
   const counts = (current.value?.days ?? []).flatMap((d) => (d.steps === null ? [] : [d.steps]))
   return counts.length ? Math.max(...counts) : null
@@ -68,7 +67,7 @@ function pick(date: string) {
       <div v-if="current" class="mx-auto flex w-full max-w-3xl flex-col gap-4">
         <BodyStepsHero :week="current" @log="pick(today)" @set-target="targetOpen = true" />
         <UCard>
-          <BodyStepsWeekChart :week="current" :today="today" :last-week-total="lastWeekTotal" @pick="pick" />
+          <BodyStepsWeeks :weeks="weeks.slice(0, TREND_WEEKS)" :today="today" @pick="pick" />
         </UCard>
         <div class="grid grid-cols-3 gap-2">
           <button

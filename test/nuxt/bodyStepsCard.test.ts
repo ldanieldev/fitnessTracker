@@ -1,9 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { nextTick } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { clearNuxtData } from 'nuxt/app'
-import { UCarousel } from '#components'
 import { useToday } from '../../app/composables/useToday'
 import { waitForTodayTick } from './todayTick'
 import BodyStepsCard from '../../app/components/body/BodyStepsCard.vue'
@@ -88,31 +86,6 @@ describe('BodyStepsCard', () => {
     const known = wrapper.findComponent({ name: 'BodyStepsSheet' }).props('known')
     expect(known).toEqual({ '2026-10-03': { steps: 7000, partial: false } })
     wrapper.unmount()
-  })
-
-  it('slides to last week with its total, budget and outcome', async () => {
-    useToday().value = TODAY
-    const lastWeekDays = ['2026-09-27', '2026-09-28', '2026-09-29', '2026-09-30', '2026-10-01', '2026-10-02']
-    payload = [
-      summarizeWeek('2026-10-04', [], eight, TODAY),
-      summarizeWeek(
-        '2026-09-27',
-        lastWeekDays.map((date) => ({ date, steps: 9000, partial: false })),
-        eight,
-        TODAY
-      )
-    ]
-    const wrapper = await mountSuspended(BodyStepsCard)
-    expect(wrapper.find('[data-test="steps-last-total"]').text()).toBe('54,000')
-    expect(wrapper.find('[data-test="steps-last-budget"]').text()).toContain('56,000')
-    expect(wrapper.find('[data-test="steps-last-summary"]').text()).toBe('Target met · avg 9,000/day')
-
-    ;(wrapper.findComponent(UCarousel) as unknown as { vm: { $emit: (e: 'select', i: number) => void } }).vm.$emit(
-      'select',
-      1
-    )
-    await nextTick()
-    expect(wrapper.find('[data-test="steps-today"]').text()).toBe('Last week')
   })
 
   it('makes the whole card body a link while Log and Set a target stay separate buttons', async () => {

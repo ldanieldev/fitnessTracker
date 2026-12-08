@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { getQuery, type H3Event } from 'h3'
 import { mockNuxtImport, mountSuspended, registerEndpoint } from '@nuxt/test-utils/runtime'
 import { clearNuxtData } from 'nuxt/app'
+import { UCarousel } from '#components'
 import { useToday } from '../../app/composables/useToday'
 import StepsPage from '../../app/pages/body/steps.vue'
 import { shiftDate } from '../../shared/utils/nutritionSummary'
@@ -54,6 +56,13 @@ describe('body/steps page', () => {
     useToday().value = TODAY
     const wrapper = await mountSuspended(StepsPage, { route: '/body/steps', attachTo: document.body })
     await flushPromises()
+    // happy-dom has no layout, so Embla ignores startIndex and picks slide 0; select the newest week like a browser.
+    const carousel = wrapper.findComponent(UCarousel) as unknown as {
+      props: (name: 'items') => unknown[]
+      vm: { $emit: (event: 'select', index: number) => void }
+    }
+    carousel.vm.$emit('select', carousel.props('items').length - 1)
+    await nextTick()
     expect(wrapper.find('[data-test="steps-hero-total"]').text()).toBe('5,000')
     expect(wrapper.find('[data-test="steps-last-week"]').text()).toBe('—')
     expect(wrapper.find('[data-test="tile-avg"]').text()).toContain('5,000')

@@ -3,7 +3,10 @@ import { format } from 'date-fns'
 import type { StepWeek, StepWeekDay } from '~~/shared/types/steps'
 import { formatSteps, formatStepsCompact } from '~~/shared/utils/steps'
 
-const props = defineProps<{ week: StepWeek; today: string; lastWeekTotal: number | null }>()
+const props = withDefaults(
+  defineProps<{ week: StepWeek; today: string; lastWeekTotal?: number | null; showHeader?: boolean }>(),
+  { lastWeekTotal: null, showHeader: true }
+)
 const emit = defineEmits<{ pick: [date: string] }>()
 
 const target = computed(() => props.week.days.find((d) => d.date === props.today)?.target ?? props.week.days[6]!.target)
@@ -30,7 +33,7 @@ function barClass(d: StepWeekDay) {
 
 <template>
   <div class="flex flex-col gap-3">
-    <div class="flex items-baseline justify-between gap-3">
+    <div v-if="showHeader" class="flex items-baseline justify-between gap-3">
       <h2 class="font-medium">This week</h2>
       <p class="text-sm text-muted">
         Last week
