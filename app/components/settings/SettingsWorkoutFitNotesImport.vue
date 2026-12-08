@@ -37,6 +37,8 @@ const result = ref<FitNotesImportResult | null>(null)
 const jobError = ref<string | null>(null)
 const lost = ref(false)
 const poller = useJobPoll<ImportJob>()
+const stuckJob = useStuckJob()
+const jobId = ref<number | null>(null)
 let previewRun = 0
 const file = ref<File | null>(null)
 
@@ -102,6 +104,8 @@ function clearImport() {
   result.value = null
   jobError.value = null
   onlyNew.value = false
+  jobId.value = null
+  stuckJob.reset()
 }
 
 const pickingFor = ref<FitNotesPreviewExercise | null>(null)
@@ -140,10 +144,12 @@ function years(row: FitNotesPreviewExercise) {
   return first === last ? first : `${first}–${last}`
 }
 
-function poll(jobId: number) {
-  poller.start(`/api/workouts/import/fitnotes/${jobId}`, {
+function poll(id: number) {
+  jobId.value = id
+  poller.start(`/api/workouts/import/fitnotes/${id}`, {
     onJob: async (job) => {
       status.value = job.status
+      stuckJob.track(job.status)
       if (job.status !== 'done' && job.status !== 'failed') return false
       result.value = job.result
       jobError.value = job.error
@@ -162,16 +168,26 @@ function poll(jobId: number) {
   })
 }
 
+async function cancelStuck() {
+  if (jobId.value === null) return
+  if ((await stuckJob.cancel(`/api/workouts/import/fitnotes/${jobId.value}`)) !== 'cancelled') return
+  poller.stop()
+  status.value = 'failed'
+  jobError.value = 'You cancelled the import before it started, so nothing changed.'
+}
+
 async function submit() {
   if (!csv.value || running.value || lost.value) return
   status.value = 'queued'
+  jobError.value = null
+  stuckJob.reset()
   const mapping = Object.fromEntries(Object.entries(targets.value).map(([name, option]) => [name, option?.id ?? null]))
   try {
-    const { jobId } = await apiFetch<{ jobId: number }>('/api/workouts/import/fitnotes', {
+    const started = await apiFetch<{ jobId: number }>('/api/workouts/import/fitnotes', {
       method: 'POST',
       body: { csv: csv.value, mapping, skipExistingDays: skipExistingDays.value }
     })
-    poll(jobId)
+    poll(started.jobId)
   } catch (error: unknown) {
     status.value = null
     fail('Import failed', error, 'Import failed')
@@ -303,6 +319,11 @@ async function submit() {
       <p v-if="running" class="text-sm text-dimmed" data-test="fitnotes-status">
         Importing… this can take a minute for years of history.
       </p>
+      <SettingsJobStuck
+        v-if="status === 'queued' && stuckJob.stuck.value"
+        :cancelling="stuckJob.cancelling.value"
+        @cancel="cancelStuck"
+      />
       <p v-if="lost" class="text-sm text-warning" data-test="fitnotes-lost">
         Lost track of the import. {{ LOST_MESSAGE }}
       </p>

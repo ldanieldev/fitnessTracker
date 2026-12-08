@@ -154,6 +154,8 @@ test('an access token gets a 403 from every restore route', async ({ page, goto,
     expect(run.status).toBe(403)
     const status = await tokenFetch(ctx, base, token, 'GET', `/api/settings/restore/${queued.json.jobId}`)
     expect(status.status).toBe(403)
+    const cancel = await tokenFetch(ctx, base, token, 'DELETE', `/api/settings/restore/${queued.json.jobId}`)
+    expect(cancel.status).toBe(403)
   } finally {
     await ctx.dispose()
   }
@@ -265,6 +267,40 @@ test('two simultaneous uploads create one job', async ({ page, goto }) => {
     return Promise.all([post(), post(), post()])
   }, file)
   expect(statuses.sort()).toEqual([201, 409, 409])
+})
+
+test('cancelling a queued restore fails it, clears its file and frees the next upload', async ({ page, goto }) => {
+  const userId = await signIn(page, goto)
+  const file = await exportFile(page)
+  const first = await queue(page, file)
+  const url = `/api/settings/restore/${first.json.jobId}`
+
+  expect((await apiFetch(page, 'DELETE', `/api/nutrition/import/mymacros/${first.json.jobId}`)).status).toBe(404)
+  expect((await apiFetch(page, 'DELETE', url)).status).toBe(200)
+  expect((await job(page, first.json.jobId)).json).toMatchObject({
+    status: 'failed',
+    error: 'Cancelled before it started, so nothing changed.'
+  })
+  expect(await storedPayload(first.json.jobId)).toEqual({})
+  expect((await apiFetch(page, 'DELETE', url)).status).toBe(409)
+
+  const second = await queue(page, file)
+  expect(second.status).toBe(201)
+  await setJobs(userId, sql`status = 'running'`)
+  expect((await apiFetch(page, 'DELETE', `/api/settings/restore/${second.json.jobId}`)).status).toBe(409)
+})
+
+test('a cancelled FitNotes job never runs, even if its event arrives late', async ({ page, goto }) => {
+  await signIn(page, goto)
+  const created = await apiFetch<{ jobId: number }>(page, 'POST', '/api/workouts/import/fitnotes', {
+    csv: FITNOTES_CSV
+  })
+  const url = `/api/workouts/import/fitnotes/${created.json.jobId}`
+  expect((await apiFetch(page, 'DELETE', url)).status).toBe(200)
+  await apiFetch(page, 'POST', '/api/workouts/_test/run-fitnotes-import', { jobId: created.json.jobId })
+  expect((await apiFetch<{ status: string }>(page, 'GET', url)).json.status).toBe('failed')
+  const sessions = await apiFetch<unknown[]>(page, 'GET', '/api/workouts/sessions')
+  expect(sessions.json).toHaveLength(0)
 })
 
 test('job ids stay with their owner and their source', async ({ page, goto }) => {

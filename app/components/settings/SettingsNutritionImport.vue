@@ -25,6 +25,8 @@ const result = ref<ImportResult | null>(null)
 const jobError = ref<string | null>(null)
 const lost = ref(false)
 const poller = useJobPoll<ImportJob>()
+const stuckJob = useStuckJob()
+const jobId = ref<number | null>(null)
 
 // UFileUpload appends each drop to the list, so a re-dropped file would otherwise be uploaded twice.
 const files = computed({
@@ -42,10 +44,12 @@ const files = computed({
   }
 })
 
-function poll(jobId: number) {
-  poller.start(`/api/nutrition/import/mymacros/${jobId}`, {
+function poll(id: number) {
+  jobId.value = id
+  poller.start(`/api/nutrition/import/mymacros/${id}`, {
     onJob: async (job) => {
       status.value = job.status
+      stuckJob.track(job.status)
       if (job.status !== 'done' && job.status !== 'failed') return false
       result.value = job.result
       jobError.value = job.error
@@ -74,12 +78,22 @@ function poll(jobId: number) {
   })
 }
 
+async function cancelStuck() {
+  if (jobId.value === null) return
+  if ((await stuckJob.cancel(`/api/nutrition/import/mymacros/${jobId.value}`)) !== 'cancelled') return
+  poller.stop()
+  uploading.value = false
+  status.value = 'failed'
+  jobError.value = 'You cancelled the import before it started, so nothing changed.'
+}
+
 async function submit() {
   if (!selectedFiles.value.length || uploading.value || lost.value) return
   uploading.value = true
   status.value = null
   result.value = null
   jobError.value = null
+  stuckJob.reset()
 
   const formData = new FormData()
   for (const file of selectedFiles.value) formData.append('files', file, file.name)
@@ -87,12 +101,12 @@ async function submit() {
   formData.append('timeZone', Intl.DateTimeFormat().resolvedOptions().timeZone)
 
   try {
-    const { jobId } = await apiFetch<{ jobId: number }>('/api/nutrition/import/mymacros', {
+    const started = await apiFetch<{ jobId: number }>('/api/nutrition/import/mymacros', {
       method: 'POST',
       body: formData
     })
     status.value = 'queued'
-    poll(jobId)
+    poll(started.jobId)
   } catch (error: unknown) {
     uploading.value = false
     const failedJobId = (error as { data?: { data?: { jobId?: number } } })?.data?.data?.jobId
@@ -139,6 +153,11 @@ async function submit() {
     <p v-if="lost" data-test="import-lost" class="text-sm text-warning">Lost track of the import. {{ LOST_MESSAGE }}</p>
 
     <p v-if="status" data-test="import-status" class="text-sm text-dimmed">Status: {{ status }}</p>
+    <SettingsJobStuck
+      v-if="status === 'queued' && stuckJob.stuck.value"
+      :cancelling="stuckJob.cancelling.value"
+      @cancel="cancelStuck"
+    />
 
     <template v-if="result">
       <p data-test="import-summary" class="text-sm">

@@ -71,6 +71,38 @@ export async function claimImportJob(
   })
 }
 
+export const IMPORT_CANCELLED = 'Cancelled before it started, so nothing changed.'
+
+/** Fails a job still waiting in `queued`, under the claim lock so a worker can't start it at the same moment. */
+export async function cancelQueuedJob(
+  client: RootDbClient,
+  jobId: number,
+  userId: number,
+  source: ImportJob['source']
+): Promise<'cancelled' | 'started' | 'missing'> {
+  return client.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${IMPORT_LOCK}, ${userId})`)
+    const job = await tx
+      .select({ status: importJobs.status })
+      .from(importJobs)
+      .where(and(eq(importJobs.id, jobId), eq(importJobs.userId, userId), eq(importJobs.source, source)))
+      .then((r) => r[0])
+    if (!job) return 'missing'
+    if (job.status !== 'queued') return 'started'
+    await tx
+      .update(importJobs)
+      .set({ status: 'failed', error: IMPORT_CANCELLED, payload: {} })
+      .where(eq(importJobs.id, jobId))
+    return 'cancelled'
+  })
+}
+
+export function cancelOutcome(outcome: 'cancelled' | 'started' | 'missing') {
+  if (outcome === 'missing') throw createError({ statusCode: 404, statusMessage: 'Job not found' })
+  if (outcome === 'started') throw createError({ statusCode: 409, statusMessage: 'This job has already started' })
+  return { ok: true }
+}
+
 export async function refuseImportJob(client: DbClient, jobId: number, error: string): Promise<never> {
   await client.update(importJobs).set({ status: 'failed', error, payload: {} }).where(eq(importJobs.id, jobId))
   throw markReported(new Error(error))

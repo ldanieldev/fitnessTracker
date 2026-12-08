@@ -230,3 +230,42 @@ test('upload route rejects an unknown time zone', async ({ page, goto }) => {
   }, fixture('2026-09-05.txt'))
   expect(status).toBe(400)
 })
+
+test('an import still queued after a minute says so, and cancelling it frees the next upload', async ({
+  page,
+  goto
+}) => {
+  await goto('/', { waitUntil: 'hydration' })
+  await registerViaApi(page, makeUser())
+  await goto('/settings/data', { waitUntil: 'hydration' })
+  await page.clock.install()
+
+  await page.locator('input[data-test="import-files"]').setInputFiles({
+    name: '2026-09-04.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from(fixture('2026-09-04.txt'))
+  })
+  const upload = page.waitForResponse(
+    (response) => response.url().endsWith('/api/nutrition/import/mymacros') && response.request().method() === 'POST'
+  )
+  await page.locator('[data-test="import-submit"]').click()
+  const { jobId } = (await (await upload).json()) as { jobId: number }
+  const polled = () =>
+    page.waitForResponse((response) => response.url().endsWith(`/api/nutrition/import/mymacros/${jobId}`))
+
+  let poll = polled()
+  await page.clock.runFor(2_000)
+  await poll
+  await expect(page.locator('[data-test="job-stuck"]')).toHaveCount(0)
+
+  poll = polled()
+  await page.clock.fastForward(60_000)
+  await poll
+  await expect(page.locator('[data-test="job-stuck"]')).toBeVisible()
+
+  await page.locator('[data-test="job-stuck-cancel"]').click()
+  await expect(page.locator('[data-test="import-mymacros-card"]')).toContainText('You cancelled the import')
+  const job = await apiFetch<{ status: string; error: string }>(page, 'GET', `/api/nutrition/import/mymacros/${jobId}`)
+  expect(job.json).toMatchObject({ status: 'failed', error: 'Cancelled before it started, so nothing changed.' })
+  expect((await apiFetch(page, 'DELETE', `/api/nutrition/import/mymacros/${jobId}`)).status).toBe(409)
+})

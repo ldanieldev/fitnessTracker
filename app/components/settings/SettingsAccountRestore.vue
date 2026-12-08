@@ -34,6 +34,8 @@ const nothingChanged = ref(false)
 const lost = ref(false)
 const rollupWarning = ref<string | null>(null)
 const poller = useJobPoll<RestoreJob>()
+const stuckJob = useStuckJob()
+const jobId = ref<number | null>(null)
 let previewRun = 0
 let reloadTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -63,6 +65,8 @@ function clearRestore() {
   nothingChanged.value = false
   lost.value = false
   fileName.value = ''
+  jobId.value = null
+  stuckJob.reset()
 }
 
 function reset() {
@@ -124,10 +128,12 @@ function waitForRollups(job: RestoreJob) {
   return false
 }
 
-function poll(jobId: number) {
-  poller.start(`/api/settings/restore/${jobId}`, {
+function poll(id: number) {
+  jobId.value = id
+  poller.start(`/api/settings/restore/${id}`, {
     onJob: (job) => {
       status.value = job.status
+      stuckJob.track(job.status)
       if (job.status === 'done') return waitForRollups(job)
       if (job.status === 'failed') {
         error.value = job.error ?? 'The restore failed.'
@@ -154,14 +160,23 @@ function poll(jobId: number) {
 
 onBeforeUnmount(() => clearTimeout(reloadTimer))
 
+async function cancelStuck() {
+  if (jobId.value === null) return
+  if ((await stuckJob.cancel(`/api/settings/restore/${jobId.value}`)) !== 'cancelled') return
+  poller.stop()
+  status.value = 'failed'
+  error.value = 'You cancelled the restore before it started.'
+  nothingChanged.value = true
+}
+
 async function submit() {
   if (!parsed.value || !canSubmit.value) return
   status.value = 'queued'
   error.value = null
   nothingChanged.value = false
   try {
-    const { jobId } = await apiFetch<{ jobId: number }>('/api/settings/restore', { method: 'POST', body: parsed.value })
-    poll(jobId)
+    const started = await apiFetch<{ jobId: number }>('/api/settings/restore', { method: 'POST', body: parsed.value })
+    poll(started.jobId)
   } catch (err: unknown) {
     status.value = null
     error.value = errorMessage(err, 'Couldn’t start the restore')
@@ -262,6 +277,11 @@ async function submit() {
       <p v-if="running" class="text-sm text-dimmed" data-test="restore-status">
         Restoring… this can take a few minutes for years of history.
       </p>
+      <SettingsJobStuck
+        v-if="running && stuckJob.stuck.value"
+        :cancelling="stuckJob.cancelling.value"
+        @cancel="cancelStuck"
+      />
       <p v-if="status === 'done' && !rollupWarning" class="text-sm text-dimmed" data-test="restore-finishing">
         Restored. Updating your workout stats…
       </p>
