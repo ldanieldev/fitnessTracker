@@ -88,7 +88,7 @@ services:
     restart: 'no'
 
   postgres:
-    image: docker.io/library/postgres:18.6-alpine
+    image: docker.io/library/postgres:18.7-alpine
     container_name: my-fitness-journal-db
     environment:
       POSTGRES_USER: postgres
@@ -111,7 +111,7 @@ services:
     restart: unless-stopped
 
   redis:
-    image: docker.io/library/redis:8.6.8-alpine
+    image: docker.io/library/redis:8.12.1-alpine
     container_name: my-fitness-journal-redis
     command: ['redis-server', '--appendonly', 'yes', '--requirepass', 'CHANGE_ME_REDIS_PASSWORD']
     environment:
@@ -131,7 +131,7 @@ services:
     restart: unless-stopped
 
   meilisearch:
-    image: docker.io/getmeili/meilisearch:v1.56.0
+    image: docker.io/getmeili/meilisearch:v1.60.0
     container_name: my-fitness-journal-meili
     environment:
       MEILI_ENV: production
@@ -154,7 +154,7 @@ services:
     restart: unless-stopped
 
   inngest:
-    image: docker.io/inngest/inngest:v1.49.0
+    image: docker.io/inngest/inngest:v1.53.0
     container_name: my-fitness-journal-inngest
     # Syncs the app once at Inngest start, retrying each poll until it answers; inngest-sync covers every later deploy.
     command: ['inngest', 'start', '--sdk-url', 'http://app:3000/api/inngest', '--poll-interval', '60']

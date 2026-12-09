@@ -51,10 +51,16 @@ registerEndpoint('/api/workouts/reference', () => ({
   equipment: []
 }))
 
+// Nuxt 4.7 lets the page's router.replace outlast the fixed wait, so settle also waits out in-flight navigations.
 const settle = async () => {
+  const router = useRouter()
+  let moving = 0
+  const stops = [router.beforeEach(() => void moving++), router.afterEach(() => void moving--)]
   await flushPromises()
   await new Promise((resolve) => setTimeout(resolve, 120))
+  while (moving > 0) await new Promise((resolve) => setTimeout(resolve, 10))
   await flushPromises()
+  stops.forEach((stop) => stop())
 }
 const q = (sel: string) => document.querySelector<HTMLElement>(`[data-test="${sel}"]`)
 

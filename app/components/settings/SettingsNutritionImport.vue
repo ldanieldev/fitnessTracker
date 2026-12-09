@@ -28,18 +28,21 @@ const poller = useJobPoll<ImportJob>()
 const stuckJob = useStuckJob()
 const jobId = ref<number | null>(null)
 
+function warnSkipped(skipped: File[]) {
+  if (!skipped.length) return
+  toast.add({
+    title: 'Only .txt files can be imported',
+    description: `Skipped ${skipped.map((file) => file.name).join(', ')}`,
+    color: 'warning'
+  })
+}
+
 // UFileUpload appends each drop to the list, so a re-dropped file would otherwise be uploaded twice.
 const files = computed({
   get: () => selectedFiles.value,
   set: (picked: File[] | null | undefined) => {
     const { kept, skipped } = splitByExtension(picked ?? [], '.txt')
-    if (skipped.length) {
-      toast.add({
-        title: 'Only .txt files can be imported',
-        description: `Skipped ${skipped.map((file) => file.name).join(', ')}`,
-        color: 'warning'
-      })
-    }
+    warnSkipped(skipped)
     selectedFiles.value = [...new Map(kept.map((file) => [file.name, file])).values()]
   }
 })
@@ -137,6 +140,7 @@ async function submit() {
         :disabled="uploading"
         class="w-full"
         data-test="import-files"
+        @reject="warnSkipped"
       />
     </UFormField>
 

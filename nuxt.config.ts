@@ -28,11 +28,11 @@ const SECURITY_HEADERS = {
   'Strict-Transport-Security': 'max-age=15552000'
 }
 
-// @opentelemetry/resources has no `exports` map, so Nitro's resolver loops (ENOTDIR) and dev dies; alias the ESM entry.
+// Sentry's dev module aliases @opentelemetry/resources to 2.x's build/src unless set; point it at 3.x's ESM entry.
 function resolveOtelResources() {
   try {
-    const pkg = createRequire(import.meta.url).resolve('@opentelemetry/resources/package.json')
-    return { '@opentelemetry/resources': join(dirname(pkg), 'build/esm/index.js') }
+    const entry = createRequire(import.meta.url).resolve('@opentelemetry/resources')
+    return { '@opentelemetry/resources': join(dirname(entry), 'index.mjs') }
   } catch {
     return {}
   }
@@ -141,13 +141,14 @@ export default defineNuxtConfig({
     }
   },
 
+  alias: resolveOtelResources(),
+
   routeRules: {},
 
   sourcemap: { client: uploadSourcemaps ? 'hidden' : false },
   compatibilityDate: '2025-01-15',
 
   nitro: {
-    alias: resolveOtelResources(),
     externals: {
       // Nitro copies only `node`-condition files but `bun --bun` loads `bun` ones; absolute, or nft sees bare names.
       traceInclude: resolveBunConditionEntries()
@@ -159,7 +160,6 @@ export default defineNuxtConfig({
         '@internationalized/date',
         'date-fns',
         'zod',
-        '@vue/devtools-core',
         '@vue/devtools-kit',
         'tesseract.js',
         'zxing-wasm/reader'

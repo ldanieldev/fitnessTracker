@@ -16,7 +16,8 @@ function setFiles(input: DOMWrapper<Element>) {
 
 function dropFiles(zone: Element, files: File[]) {
   const event = new Event('drop', { bubbles: true, cancelable: true })
-  Object.defineProperty(event, 'dataTransfer', { value: { files, items: files.map((file) => ({ type: file.type })) } })
+  const items = files.map((file) => ({ kind: 'file', type: file.type }))
+  Object.defineProperty(event, 'dataTransfer', { value: { files, items } })
   zone.dispatchEvent(event)
 }
 

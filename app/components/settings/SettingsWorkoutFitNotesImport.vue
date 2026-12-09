@@ -57,11 +57,15 @@ const counts = computed(() => {
   return { mapped, created: all.length - mapped }
 })
 
+function rejectFile() {
+  toast.add({ title: 'Can’t read this file', description: 'Choose the FitNotes .csv export', color: 'error' })
+}
+
 watch(file, async (picked) => {
   clearImport()
   if (!picked) return
   if (!hasExtension(picked, '.csv')) {
-    toast.add({ title: 'Can’t read this file', description: 'Choose the FitNotes .csv export', color: 'error' })
+    rejectFile()
     file.value = null
     return
   }
@@ -210,6 +214,7 @@ async function submit() {
         :disabled="previewing"
         class="w-full"
         data-test="fitnotes-file"
+        @reject="rejectFile"
       />
     </UFormField>
     <p v-if="previewing" class="text-sm text-dimmed" data-test="fitnotes-reading">Reading the export…</p>

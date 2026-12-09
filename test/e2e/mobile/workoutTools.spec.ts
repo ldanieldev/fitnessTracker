@@ -84,7 +84,7 @@ test('phone: a 0 lb sled shows the per-side plates for the logged total', async 
     .not.toBeNull()
   const active = (await apiFetch<{ id: number }>(page, 'GET', '/api/workouts/sessions/active')).json
   await apiFetch(page, 'POST', `/api/workouts/sessions/${active.id}/entries`, { exerciseId: press.id })
-  await page.reload({ waitUntil: 'load' })
+  await goto('/workouts/log', { waitUntil: 'hydration' })
 
   await page.locator('[data-test="set-weight-new"]').fill('530')
   await expect(page.locator('[data-test="plate-count-45"]')).toHaveText('5')

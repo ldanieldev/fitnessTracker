@@ -157,7 +157,8 @@ describe('SettingsWorkoutFitNotesImport', () => {
     const wrapper = await mountSuspended(SettingsWorkoutFitNotesImport)
     const drop = (file: File) => {
       const event = new Event('drop', { bubbles: true, cancelable: true })
-      Object.defineProperty(event, 'dataTransfer', { value: { files: [file], items: [{ type: file.type }] } })
+      const items = [{ kind: 'file', type: file.type }]
+      Object.defineProperty(event, 'dataTransfer', { value: { files: [file], items } })
       wrapper.find('[role="button"][data-slot="base"]').element.dispatchEvent(event)
     }
 

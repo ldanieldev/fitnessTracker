@@ -130,7 +130,7 @@ describe('ExerciseForm', () => {
     trackingTypeSelect.vm.$emit('update:modelValue', 'reps')
     await nextTick()
     await find('[data-test="exercise-submit"]').trigger('click')
-    const payload = wrapper.emitted('submit')![0]![0] as Record<string, unknown>
+    const payload = wrapper.emitted('submit')![0]![0]
     expect(payload.loadStyle).toBeNull()
     expect(payload.barWeight).toBeNull()
   })
@@ -140,7 +140,7 @@ describe('ExerciseForm', () => {
     await flushPromises()
     await find('[data-test="exercise-name"]').setValue('New Move')
     await find('[data-test="exercise-submit"]').trigger('click')
-    const payload = wrapper.emitted('submit')![0]![0] as Record<string, unknown>
+    const payload = wrapper.emitted('submit')![0]![0]
     expect(payload).toMatchObject({ trackingType: 'weight_reps', loadStyle: 'plain', barWeight: null })
   })
 

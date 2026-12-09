@@ -199,6 +199,7 @@ async function submit() {
         :disabled="reading"
         class="w-full"
         data-test="restore-file"
+        @reject="error = 'This file isn\'t a My Fitness Journal export.'"
       />
     </UFormField>
     <p v-if="reading" class="text-sm text-dimmed" data-test="restore-reading">Reading the export…</p>
