@@ -3,7 +3,7 @@ name: my-fitness-journal
 
 services:
   migrate:
-    image: ghcr.io/ldanieldev/my-fitness-journal:0.1.12
+    image: ghcr.io/ldanieldev/my-fitness-journal:0.1.13
     container_name: my-fitness-journal-migrate
     command: ['bun', '.output/migrate.mjs']
     environment:
@@ -18,7 +18,7 @@ services:
     restart: 'no'
 
   app:
-    image: ghcr.io/ldanieldev/my-fitness-journal:0.1.12
+    image: ghcr.io/ldanieldev/my-fitness-journal:0.1.13
     container_name: my-fitness-journal
     environment:
       DATABASE_URL: postgres://journal:CHANGE_ME_APP_DB_PASSWORD@postgres:5432/app
@@ -76,7 +76,7 @@ services:
     restart: unless-stopped
 
   inngest-sync:
-    image: ghcr.io/ldanieldev/my-fitness-journal:0.1.12
+    image: ghcr.io/ldanieldev/my-fitness-journal:0.1.13
     container_name: my-fitness-journal-inngest-sync
     command: ['bun', '.output/inngest-sync.mjs']
     environment:
